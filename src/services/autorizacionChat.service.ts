@@ -1,5 +1,5 @@
 // Jos 2026-11-30 (Asana #1220488881277680) — chat de autorización DG/DCM.
-import { api } from './api';
+import api from '../lib/api';
 
 export interface AutorizacionChatMessage {
   id: number;
