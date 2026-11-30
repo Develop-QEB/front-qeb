@@ -1256,6 +1256,23 @@ function PruebaCard({
               <FileImage className="h-3 w-3" /> Ver arte
             </a>
           )}
+          {/* Jos 2026-11-30: botón de descarga INDIVIDUAL del arte de esta
+              prueba. Es independiente del estado del flujo (pendiente /
+              aprobado / rechazado) — solo requiere que haya archivo. Sirve
+              para que Diseño o el analista baje la versión actual sin pasar
+              por el ZIP masivo. */}
+          {prueba.archivo && (
+            <a
+              href={prueba.archivo}
+              download={prueba.nombre_arte || `prueba-${prueba.id}-v${prueba.version}`}
+              target="_blank"
+              rel="noreferrer"
+              className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-1 rounded border transition-colors ${isDark ? 'text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/10' : 'text-indigo-700 border-indigo-300 hover:bg-indigo-50'}`}
+              title="Descargar este arte"
+            >
+              <Download className="h-3 w-3" /> Descargar arte
+            </a>
+          )}
           {prueba.enlace_externo && (
             <a href={prueba.enlace_externo} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-1 rounded border transition-colors ${isDark ? 'text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/10' : 'text-cyan-700 border-cyan-300 hover:bg-cyan-50'}`}>
               <ExternalLink className="h-3 w-3" /> Abrir link
