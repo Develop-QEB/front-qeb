@@ -252,13 +252,16 @@ export const pruebasColorService = {
     }
   },
 
-  // Jos 2026-11-24: descargar en un ZIP TODOS los artes de una prueba:
-  //   - El arte principal (prueba.archivo).
-  //   - Los artes de cada tarea asociada que tenga archivo propio
-  //     (ej: arte corregido en reenvio, Impresion, Recepcion).
-  //   - Los archivos adjuntos de la resolucion de cada tarea
-  //     (evidencia JSON → archivo_adjunto, p.ej. motivo de aprobacion/rechazo
-  //     de Revision Anticipada).
+  // Jos 2026-11-30: descargar SOLO los artes aprobados de una prueba.
+  // Criterio de "aprobado":
+  //   - El arte principal (prueba.archivo) solo si la prueba está en estado
+  //     aprobado / arte_aprobado / aprobada / enviada_proveedor.
+  //   - De cada tarea asociada, solo el adjunto cuyo contexto sea una
+  //     aprobación: evidencia con resolucion/estado 'aprobado' o 'arte_aprobado',
+  //     o la tarea misma en estatus terminal positivo. Se EXCLUYEN rechazos,
+  //     correcciones y adjuntos de motivos de rechazo.
+  // Ajuste anterior Jos 2026-11-24 — bajaba TODO el historial (aprobados +
+  // rechazos + correcciones). El feedback 2026-11-30 pidió separar.
   // Fetch via /uploads/proxy-image para bypass de CORS.
   async descargarArtesZip(prueba: PruebaColor, tareas: TareaAsociadaPruebaColor[]): Promise<void> {
     const zip = new JSZip();
@@ -293,22 +296,41 @@ export const pruebasColorService = {
       items.push({ url: clean, nameInZip: `${normalize(prefix)}__${normalize(base)}.${ext}` });
     };
 
-    addItem(prueba.archivo, `v${prueba.version}_arte-principal`);
+    const ESTATUS_APROBADOS: string[] = ['arte_aprobado', 'aprobada', 'enviada_proveedor'];
+    const pruebaAprobada = ESTATUS_APROBADOS.includes((prueba.estatus || '').toLowerCase());
+    if (pruebaAprobada) {
+      addItem(prueba.archivo, `v${prueba.version}_arte-aprobado`);
+    }
 
     for (const t of tareas) {
       const tipoNorm = normalize(t.tipo || 'tarea');
-      addItem(t.archivo, `tarea-${t.id}_${tipoNorm}`);
+      // Adjunto principal de la tarea: solo si la tarea es de un flujo
+      // post-aprobación (Seguimiento / Impresión / Recepción). Las tareas
+      // de Revisión / Corrección contienen el arte EN REVISIÓN, no el
+      // aprobado — fuera del scope de este botón.
+      const tipoLower = (t.tipo || '').toLowerCase();
+      const esPostAprobacion = ['seguimiento prueba de color', 'impresión', 'impresion', 'recepción', 'recepcion'].includes(tipoLower);
+      if (esPostAprobacion) {
+        addItem(t.archivo, `tarea-${t.id}_${tipoNorm}`);
+      }
       if (t.evidencia) {
         try {
           const obj = JSON.parse(t.evidencia);
-          const archivoAdjunto = typeof obj?.archivo_adjunto === 'string' ? obj.archivo_adjunto : null;
-          addItem(archivoAdjunto, `tarea-${t.id}_${tipoNorm}_resolucion`);
+          // Solo incluir el archivo_adjunto de la resolución cuando esa
+          // resolución fue APROBAR (no rechazar). El back guarda el estado
+          // como 'estado' o 'resolucion' en la evidencia.
+          const estadoResolucion = String(obj?.estado || obj?.resolucion || obj?.accion || '').toLowerCase();
+          const esAprobada = estadoResolucion === 'aprobado' || estadoResolucion === 'aprobada' || estadoResolucion === 'arte_aprobado' || estadoResolucion === 'aprobar';
+          if (esAprobada) {
+            const archivoAdjunto = typeof obj?.archivo_adjunto === 'string' ? obj.archivo_adjunto : null;
+            addItem(archivoAdjunto, `tarea-${t.id}_${tipoNorm}_aprobacion`);
+          }
         } catch { /* evidencia no es JSON parseable, se ignora */ }
       }
     }
 
     if (items.length === 0) {
-      throw new Error('No hay artes adjuntos que descargar en esta prueba.');
+      throw new Error('Esta prueba aún no tiene artes aprobados para descargar.');
     }
 
     const fetchOne = async (item: { url: string; nameInZip: string }) => {
@@ -331,7 +353,7 @@ export const pruebasColorService = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `artes_${nombre}_v${prueba.version}.zip`;
+    a.download = `artes-aprobados_${nombre}_v${prueba.version}.zip`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

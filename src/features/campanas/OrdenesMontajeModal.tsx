@@ -549,7 +549,10 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campani
   // Ocupación: 'vendido' (default = lo que ya está en campañas), 'disponible'
   // (inventario libre/reservado) o 'todo' (ambos). Los filtros de APS/POST/BD SAP
   // solo tienen sentido con 'vendido' (viven en las reservas ya vendidas).
-  const [ocupacionFilter, setOcupacionFilter] = useState<'vendido' | 'disponible' | 'todo'>('vendido');
+  // Jos 2026-11-30: cuando se abre desde el Gestor de Artes (campaniaId) el
+  // default es 'todo' — queremos ver TODAS las reservas de esa campaña sin
+  // depender de si ya están "Vendido" (ej. campaña futura en catorcena 1/2027).
+  const [ocupacionFilter, setOcupacionFilter] = useState<'vendido' | 'disponible' | 'todo'>(campaniaId ? 'todo' : 'vendido');
   const ocupacionSoloVendido = ocupacionFilter === 'vendido';
   // Cambiar de ocupación resetea los filtros que dependen de la venta para que no
   // dejen la tabla vacía al pasar a disponible/todo.
@@ -705,7 +708,11 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campani
   // se parsea como medianoche UTC, que en México (UTC-6) cae en el día anterior y rompía el
   // match en los bordes de la catorcena. El slice a 10 chars sirve para fechas puras e ISO.
   useEffect(() => {
-    if (isOpen && catorcenasData?.data && selectedCatorcenas.length === 0) {
+    // Jos 2026-11-30: cuando el modal se abre desde el Gestor de Artes con
+    // un campaniaId, NO forzamos la catorcena actual — queremos ver TODO lo
+    // de esa campaña aunque caiga fuera de la catorcena vigente. En modo
+    // global (sin campaniaId) sí auto-seleccionamos la catorcena actual.
+    if (isOpen && catorcenasData?.data && selectedCatorcenas.length === 0 && !campaniaId) {
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const dayOf = (s: string) => String(s).slice(0, 10);
@@ -723,7 +730,7 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campani
         setSelectedCatorcenas([`${catActual.numero_catorcena}-${catActual.a_o}`]);
       }
     }
-  }, [isOpen, catorcenasData]);
+  }, [isOpen, catorcenasData, campaniaId]);
 
   // Calculate API range from selected catorcenas
   const apiCatorcenaRange = useMemo(() => {

@@ -378,7 +378,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     if (!c) return '';
     // Jos 2026-10-23: incluir catorcena para contexto rapido.
     const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
-    const base = `${c.articulo || 'Sin articulo'} · ${c.formato || 'Sin formato'} · ${c.ciudad || c.estados || 'Sin ciudad'}`;
+    const base = `${c.articulo || 'Sin articulo'} · ${c.formato || 'Sin formato'} · ${c.plaza || c.ciudad || c.estados || 'Sin plaza'}`;
     return periodo ? `${base} · ${periodo}` : base;
   }, [carasQuery.data, initialScId]);
 
@@ -585,7 +585,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                           <span
                             key={c.id}
                             className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] border ${isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'}`}
-                            title={[c.articulo, c.formato, c.ciudad || c.estados, periodo].filter(Boolean).join(' · ')}
+                            title={[c.articulo, c.formato, c.plaza || c.ciudad || c.estados, periodo].filter(Boolean).join(' · ')}
                           >
                             <span className="font-medium">#{c.id}</span>
                             <span className="truncate max-w-[180px]">{c.articulo || 'Sin articulo'}</span>
@@ -666,7 +666,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                           </span>
                           {grupo.cara && (
                             <span className={`text-[11px] truncate ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                              · {grupo.cara.formato || 'Sin formato'} · {grupo.cara.ciudad || grupo.cara.estados || 'Sin ciudad'}
+                              · {grupo.cara.formato || 'Sin formato'} · {grupo.cara.plaza || grupo.cara.ciudad || grupo.cara.estados || 'Sin plaza'}
                               {(() => {
                                 // Jos 2026-10-23: catorcena en el header del grupo.
                                 const periodo = formatPeriodo(grupo.cara.inicio_periodo, grupo.cara.fin_periodo);
@@ -800,7 +800,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                             <span
                               key={c.id}
                               className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] border ${isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'}`}
-                              title={[c.articulo, c.formato, c.ciudad || c.estados, periodo].filter(Boolean).join(' · ')}
+                              title={[c.articulo, c.formato, c.plaza || c.ciudad || c.estados, periodo].filter(Boolean).join(' · ')}
                             >
                               <span className="font-medium">#{c.id}</span>
                               <span className="truncate max-w-[180px]">{c.articulo || 'Sin articulo'}</span>
@@ -1261,17 +1261,19 @@ function PruebaCard({
               <ExternalLink className="h-3 w-3" /> Abrir link
             </a>
           )}
-          {/* Jos 2026-11-24: Descarga en ZIP de TODOS los artes adjuntados
-              (arte principal + archivos de cada tarea + adjuntos de resolucion). */}
+          {/* Jos 2026-11-30: Descarga en ZIP SOLO de los artes aprobados
+              (arte principal si la prueba quedó aprobada + adjuntos de las
+              resoluciones de aprobación de cada tarea). Excluye rechazos y
+              correcciones. */}
           <button
             type="button"
             onClick={handleDescargarZip}
             disabled={descargandoZip || tareasArtesQuery.isLoading}
             className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-1 rounded border transition-colors ${isDark ? 'text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/10' : 'text-emerald-700 border-emerald-300 hover:bg-emerald-50'} disabled:opacity-50`}
-            title="Descargar todos los artes de esta prueba en un ZIP"
+            title="Descargar los artes aprobados de esta prueba en un ZIP"
           >
             {descargandoZip ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-            {descargandoZip ? 'Preparando ZIP...' : 'Descargar artes (ZIP)'}
+            {descargandoZip ? 'Preparando ZIP...' : 'Descargar aprobados (ZIP)'}
           </button>
         </div>
       </div>
@@ -2730,7 +2732,7 @@ function AtenderTareaModal({
             </span>
             {cara && (
               <span className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
-                · {cara.formato || 'Sin formato'} · {cara.ciudad || cara.estados || 'Sin ciudad'}
+                · {cara.formato || 'Sin formato'} · {cara.plaza || cara.ciudad || cara.estados || 'Sin plaza'}
               </span>
             )}
           </div>
@@ -4089,6 +4091,7 @@ function CircuitoCombobox({
         String(c.id),
         c.articulo || '',
         c.formato || '',
+        c.plaza || '',
         c.ciudad || '',
         c.estados || '',
         c.tipo || '',
@@ -4100,7 +4103,7 @@ function CircuitoCombobox({
   const selectedCount = selectedIds.length;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const labelFor = (c: SolicitudCara) =>
-    `#${c.id} — ${c.articulo || 'Sin articulo'} · ${c.formato || 'Sin formato'} · ${c.ciudad || c.estados || 'Sin ciudad'}`;
+    `#${c.id} — ${c.articulo || 'Sin articulo'} · ${c.formato || 'Sin formato'} · ${c.plaza || c.ciudad || c.estados || 'Sin plaza'}`;
 
   const btnCls = `w-full flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm text-left ${
     isDark ? 'bg-zinc-800 border-zinc-700 text-white hover:bg-zinc-800/80'
@@ -4154,7 +4157,7 @@ function CircuitoCombobox({
               ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="Buscar por #ID, articulo, formato, ciudad..."
+              placeholder="Buscar por #ID, articulo, formato, plaza..."
               className={searchCls}
             />
             {query && (
@@ -4201,7 +4204,7 @@ function CircuitoCombobox({
                       <span className={`font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{c.id}</span>
                       {' — '}
                       <span>{c.articulo || 'Sin articulo'}</span>
-                      <span className={isDark ? 'text-zinc-500' : 'text-gray-500'}> · {c.formato || 'Sin formato'} · {c.ciudad || c.estados || 'Sin ciudad'}</span>
+                      <span className={isDark ? 'text-zinc-500' : 'text-gray-500'}> · {c.formato || 'Sin formato'} · {c.plaza || c.ciudad || c.estados || 'Sin plaza'}</span>
                     </span>
                     {/* Jos 2026-10-23: catorcena visible por circuito. */}
                     {periodo && (
@@ -4569,7 +4572,7 @@ function AtenderRevisionBatchModal({
               </span>
               {cara.articulo && <span>{cara.articulo}</span>}
               {cara.formato && <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>· {cara.formato}</span>}
-              {cara.ciudad && <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>· {cara.ciudad}</span>}
+              {(cara.plaza || cara.ciudad) && <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>· {cara.plaza || cara.ciudad}</span>}
             </div>
           )}
 
