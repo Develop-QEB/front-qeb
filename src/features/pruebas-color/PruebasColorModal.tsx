@@ -2276,8 +2276,11 @@ function AtenderTareaModal({
         try { return tarea.evidencia ? JSON.parse(tarea.evidencia) : {}; } catch { return {}; }
       })();
       const evidenciaNueva = JSON.stringify({ ...evidenciaPrev, num_recibidas: cantidad });
+      // Jos 2026-11-30: terminal unificado 'Atendido' en los 3 flujos de
+      // revisión de artes. Antes la Recepción se cerraba con 'Finalizada'
+      // mientras el resto del flujo PC/RA/Gestor ya usaba 'Atendido'.
       await campanasService.updateTarea(campaniaId, tarea.id, {
-        estatus: 'Finalizada',
+        estatus: 'Atendido',
         evidencia: evidenciaNueva,
       });
       // Jos 2026-11-27: si llegó parcial (cantidad < num_impresiones) crear
