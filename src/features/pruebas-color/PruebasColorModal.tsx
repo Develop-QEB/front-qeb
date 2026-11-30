@@ -1722,10 +1722,12 @@ function TareasAsociadasSection({
           }
           const nombreTarea = esRevision ? 'Revisión de artes' : esSeguimiento ? 'Seguimiento' : esCorreccionArte ? 'Corrección de arte' : t.tipo;
           return (
-            <button
+            <div
               key={t.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={() => setOpenTareaId(t.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenTareaId(t.id); } }}
               className={`w-full rounded-lg border text-left transition-colors cursor-pointer ${isDark ? 'bg-zinc-800/60 border-zinc-700 hover:bg-zinc-800 hover:border-fuchsia-500/40' : 'bg-white border-gray-200 hover:bg-gray-50 hover:border-fuchsia-300'}`}
               title={tieneAcciones ? 'Abrir tarea para atender' : 'Ver detalle de la tarea'}
             >
@@ -1748,7 +1750,28 @@ function TareasAsociadasSection({
                     </span>
                   )}
                 </div>
-                <ChevronRight className={`h-3.5 w-3.5 shrink-0 ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-600'}`} />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {/* Jos 2026-11-30: botón ZIP masivo de esta tarea. Baja solo
+                      los artes que la tarea maneja (pruebas del batch + arte
+                      propio + adjuntos de aprobación). */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const refs = (pruebasHermanas && pruebasHermanas.length > 0 ? pruebasHermanas : [prueba]).map(p => ({
+                        id: p.id, archivo: p.archivo, nombre_arte: p.nombre_arte, version: p.version,
+                      }));
+                      pruebasColorService.descargarArtesDeTarea(t, refs).catch((err) => {
+                        alert(err instanceof Error ? err.message : 'No se pudo descargar');
+                      });
+                    }}
+                    className={`p-1 rounded border transition-colors ${isDark ? 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'}`}
+                    title="Descargar los artes de esta tarea (ZIP)"
+                  >
+                    <Download className="h-3 w-3" />
+                  </button>
+                  <ChevronRight className={`h-3.5 w-3.5 ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-600'}`} />
+                </div>
               </div>
               {asignados.length > 0 && (
                 <div className={`px-2.5 pb-2 flex items-center gap-1.5 text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-600'}`}>
@@ -1761,7 +1784,7 @@ function TareasAsociadasSection({
                   </span>
                 </div>
               )}
-            </button>
+            </div>
           );
         })}
       </div>

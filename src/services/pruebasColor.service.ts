@@ -359,6 +359,109 @@ export const pruebasColorService = {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   },
+
+  // Jos 2026-11-30: ZIP masivo acotado a UNA tarea específica. Incluye
+  // únicamente los artes que esa tarea maneja — si la tarea es batch
+  // (contenido.pruebaColorIds tiene N) junta los archivos de las N pruebas;
+  // si es individual (contenido.pruebaColorId) baja solo ese + su adjunto de
+  // resolución si existe. NO cruza fronteras entre tareas.
+  async descargarArtesDeTarea(
+    tarea: TareaAsociadaPruebaColor,
+    pruebasReferencia: Array<{ id: number; archivo: string | null; nombre_arte: string | null; version: number }>,
+  ): Promise<void> {
+    const zip = new JSZip();
+    const items: Array<{ url: string; nameInZip: string }> = [];
+    const usados = new Set<string>();
+    const normalize = (s: string | null | undefined) => (s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    const extFromUrl = (url: string): string => {
+      try {
+        const path = url.split('?')[0];
+        const last = decodeURIComponent(path.split('/').pop() || '');
+        const m = last.match(/\.([a-z0-9]+)$/i);
+        return m ? m[1].toLowerCase() : 'bin';
+      } catch { return 'bin'; }
+    };
+    const filenameFromUrl = (url: string): string => {
+      try {
+        const path = url.split('?')[0];
+        const last = decodeURIComponent(path.split('/').pop() || '');
+        return last.replace(/^\d{10,}-[a-z0-9]+-/i, '') || last;
+      } catch { return ''; }
+    };
+    const addItem = (url: string | null | undefined, prefix: string) => {
+      if (!url) return;
+      const clean = url.trim();
+      if (!clean || usados.has(clean)) return;
+      usados.add(clean);
+      const original = filenameFromUrl(clean);
+      const ext = extFromUrl(clean);
+      const base = original ? original.replace(/\.[a-z0-9]+$/i, '') : `arte-${items.length + 1}`;
+      items.push({ url: clean, nameInZip: `${normalize(prefix)}__${normalize(base)}.${ext}` });
+    };
+
+    // Resolver qué pruebas abarca la tarea desde su `contenido` JSON.
+    let pruebaIds: number[] = [];
+    try {
+      if (tarea.contenido) {
+        const c = JSON.parse(tarea.contenido);
+        if (Array.isArray(c.pruebaColorIds) && c.pruebaColorIds.length > 0) {
+          pruebaIds = c.pruebaColorIds.map((x: unknown) => Number(x)).filter((n: number) => Number.isFinite(n));
+        } else if (Number.isFinite(Number(c.pruebaColorId))) {
+          pruebaIds = [Number(c.pruebaColorId)];
+        }
+      }
+    } catch { /* contenido no es JSON parseable */ }
+
+    for (const pid of pruebaIds) {
+      const p = pruebasReferencia.find(x => x.id === pid);
+      if (!p) continue;
+      addItem(p.archivo, `v${p.version}_${normalize(p.nombre_arte || `prueba-${p.id}`)}`);
+    }
+
+    // El archivo propio de la tarea (ej: arte corregido que subió el asesor,
+    // guía PDF de Impresión/Recepción) se incluye si existe.
+    if (tarea.archivo) addItem(tarea.archivo, `tarea-${tarea.id}_${normalize(tarea.tipo || 'tarea')}`);
+
+    // Evidencia: solo adjuntos de APROBACIÓN. Rechazos quedan fuera.
+    if (tarea.evidencia) {
+      try {
+        const obj = JSON.parse(tarea.evidencia);
+        const estadoResolucion = String(obj?.estado || obj?.resolucion || obj?.accion || '').toLowerCase();
+        const esAprobada = ['aprobado', 'aprobada', 'arte_aprobado', 'aprobar'].includes(estadoResolucion);
+        if (esAprobada && typeof obj?.archivo_adjunto === 'string') {
+          addItem(obj.archivo_adjunto, `tarea-${tarea.id}_aprobacion`);
+        }
+      } catch { /* ignore */ }
+    }
+
+    if (items.length === 0) {
+      throw new Error('Esta tarea no tiene artes para descargar.');
+    }
+
+    const fetchOne = async (item: { url: string; nameInZip: string }) => {
+      try {
+        const res = await api.get('/uploads/proxy-image', {
+          params: { url: item.url },
+          responseType: 'arraybuffer',
+        });
+        zip.file(item.nameInZip, res.data as ArrayBuffer);
+      } catch {
+        zip.file(`${item.nameInZip}.ERROR.txt`, `No se pudo descargar: ${item.url}`);
+      }
+    };
+    await Promise.all(items.map(fetchOne));
+
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const nombre = normalize(tarea.titulo || tarea.tipo || `tarea-${tarea.id}`);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `artes_${nombre}_tarea-${tarea.id}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
 };
 
 // Etiquetas legibles para el UI.
