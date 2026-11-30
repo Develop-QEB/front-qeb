@@ -340,13 +340,17 @@ export const pruebasColorService = {
 };
 
 // Etiquetas legibles para el UI.
+// Jos 2026-11-30: homologar label del estatus del arte en los 3 flujos de
+// revisión de artes — en Gestor de Artes los artes dicen "Aprobado"/"Rechazado"
+// (masculino singular), así que PC y RA deben leer igual para que el analista
+// no vea "Arte aprobado" / "Aprobada" / "Rechazada" como tres cosas distintas.
 export const ESTATUS_LABEL: Record<EstatusPruebaColor, string> = {
   solicitada: 'Revisión de artes',
   revision_artes: 'Revisión de artes',
-  arte_aprobado: 'Arte aprobado',
+  arte_aprobado: 'Aprobado',
   enviada_proveedor: 'Enviada al proveedor',
-  aprobada: 'Aprobada',
-  rechazada: 'Rechazada',
+  aprobada: 'Aprobado',
+  rechazada: 'Rechazado',
 };
 
 // Transiciones validas por estatus actual (mismo criterio que el back).
