@@ -1344,14 +1344,15 @@ function PruebaBatchCard({
       return { label: `Pendiente de revisión (${totalArtes})`, cls: isDark ? 'bg-amber-500/15 text-amber-200 border-amber-500/40' : 'bg-amber-50 text-amber-800 border-amber-300' };
     }
     if (resumen.aprobadas === totalArtes) {
-      return { label: `Todas aprobadas (${totalArtes})`, cls: isDark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-emerald-50 text-emerald-800 border-emerald-300' };
+      // Jos 2026-11-30: label unificado "Aprobado" (masculino) en los 3 flujos.
+      return { label: totalArtes === 1 ? 'Aprobado' : `Todos aprobados (${totalArtes})`, cls: isDark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-emerald-50 text-emerald-800 border-emerald-300' };
     }
     if (resumen.rechazadas === totalArtes) {
-      return { label: `Todas rechazadas (${totalArtes})`, cls: isDark ? 'bg-red-500/15 text-red-200 border-red-500/40' : 'bg-red-50 text-red-800 border-red-300' };
+      return { label: totalArtes === 1 ? 'Rechazado' : `Todos rechazados (${totalArtes})`, cls: isDark ? 'bg-red-500/15 text-red-200 border-red-500/40' : 'bg-red-50 text-red-800 border-red-300' };
     }
     const partes: string[] = [];
-    if (resumen.aprobadas) partes.push(`${resumen.aprobadas} aprobad${resumen.aprobadas === 1 ? 'o' : 'os'}`);
-    if (resumen.rechazadas) partes.push(`${resumen.rechazadas} rechazad${resumen.rechazadas === 1 ? 'o' : 'os'}`);
+    if (resumen.aprobadas) partes.push(`${resumen.aprobadas} aprobado${resumen.aprobadas === 1 ? '' : 's'}`);
+    if (resumen.rechazadas) partes.push(`${resumen.rechazadas} rechazado${resumen.rechazadas === 1 ? '' : 's'}`);
     if (resumen.pendientes) partes.push(`${resumen.pendientes} pendiente${resumen.pendientes === 1 ? '' : 's'}`);
     return { label: partes.join(' · '), cls: isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-300' };
   })();
