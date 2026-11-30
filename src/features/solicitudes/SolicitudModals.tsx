@@ -11,6 +11,7 @@ import { solicitudesService, SolicitudFullDetails, Comentario, SolicitudCara, Us
 import { useSocketEquipos, useSocketSolicitud } from '../../hooks/useSocket';
 import { notificacionesService, ResumenAutorizacion } from '../../services/notificaciones.service';
 import { NotasDireccionBitacora } from '../notificaciones/NotasDireccionBitacora';
+import { AutorizacionChatPanel } from './AutorizacionChatPanel';
 import { Solicitud, Catorcena } from '../../types';
 import { formatCurrency, formatDate } from '../../lib/utils';
 import { horarioLabel } from '../../lib/periodos';
@@ -1599,6 +1600,15 @@ export function StatusModal({ isOpen, onClose, solicitud, onStatusChange, status
         <div className={`px-6 py-4 border-b ${isDark ? 'border-zinc-800 bg-zinc-800/30' : 'border-gray-200 bg-gray-50'}`}>
           {/* Alerta de autorización abierta — pendiente / correccion / rechazado.
               Ajuste feedback 2026-08-18: antes solo mostraba pendientes. */}
+          {/* Jos 2026-11-30 (Asana #1220488881277680): chat de ida y vuelta
+              DG/DCM ↔ asesor sobre la autorización actual. Solo aparece cuando
+              la solicitud ya tiene idquote (fue mandada a autorización). El
+              componente maneja permisos internamente y se congela al resolver. */}
+          {idquote && (
+            <div className="mb-4">
+              <AutorizacionChatPanel idquote={idquote} />
+            </div>
+          )}
           {bloqueoAutorizacion.hasAny && (() => {
             const partes: string[] = [];
             if (bloqueoAutorizacion.totalPend > 0) partes.push(`${bloqueoAutorizacion.totalPend} pendiente(s)`);

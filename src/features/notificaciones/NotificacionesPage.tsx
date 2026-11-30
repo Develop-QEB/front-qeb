@@ -24,6 +24,7 @@ import { TableroView } from './KanbanView';
 import { UserAvatar } from '../../components/ui/user-avatar';
 import { useSocketNotificaciones } from '../../hooks/useSocket';
 import { CreateSolicitudModal } from '../solicitudes/CreateSolicitudModal';
+import { AutorizacionChatModal } from '../solicitudes/AutorizacionChatModal';
 import { AssignInventarioModal } from '../propuestas/AssignInventarioModal';
 import { PropuestaAprobadaInfoModal } from '../../components/PropuestaAprobadaInfoModal';
 import { AssignInventarioCampanaModal } from '../campanas/AssignInventarioCampanaModal';
@@ -3774,6 +3775,10 @@ export function NotificacionesPage() {
 
   // Estado de selección y drawer
   const [selectedTarea, setSelectedTarea] = useState<(Notificacion & { comentarios?: ComentarioTarea[] }) | null>(null);
+  // Jos 2026-11-30 (Asana #1220488881277680): modal del chat de autorización
+  // DG/DCM. Se abre al picar la tarea tipo 'Autorización DG - Chat' que el
+  // back crea al asesor cuando el director deja el primer mensaje.
+  const [chatAutorizacionIdquote, setChatAutorizacionIdquote] = useState<string | null>(null);
   // Desposteo Fase 2: modal reusable para tareas Filtro Desposteo / Autorización Desposteo.
   const [desposteoModal, setDesposteoModal] = useState<{ desposteoId: number; modo: ModoDesposteo } | null>(null);
   const [isDrawerClosing, setIsDrawerClosing] = useState(false);
@@ -3803,6 +3808,11 @@ export function NotificacionesPage() {
     if (!isNaN(id)) {
       notificacionesService.getById(id)
         .then((full) => {
+          // Jos 2026-11-30: tareas de Chat de Autorización → abrir modal del chat.
+          if (full.tipo === 'Autorización DG - Chat' && full.id_propuesta) {
+            setChatAutorizacionIdquote(String(full.id_propuesta));
+            return;
+          }
           // Tareas de Autorización DG/DCM: abrir directo el modal de revisar y
           // autorizar (no el panel lateral) para directores.
           const isDirectorUser = ['Director General', 'Director Comercial'].includes(useAuthStore.getState().user?.rol || '');
@@ -4150,6 +4160,13 @@ export function NotificacionesPage() {
     // desposteo" (ver esDesposteoTask en el TaskDrawer).
     const isDirectorUser = ['Director General', 'Director Comercial'].includes(user?.rol || '');
     const isAuthTask = tarea.tipo?.includes('Autorización');
+    // Jos 2026-11-30: tareas 'Autorización DG - Chat' abren directo el modal
+    // del chat (el back deja el idquote en id_propuesta). Esto aplica a
+    // CUALQUIER rol porque la tarea le llega al asesor para responder.
+    if (tarea.tipo === 'Autorización DG - Chat' && tarea.id_propuesta) {
+      setChatAutorizacionIdquote(String(tarea.id_propuesta));
+      return;
+    }
     if (isDirectorUser && isAuthTask) {
       setApprovalModalTarea(tarea);
       return;
@@ -5153,6 +5170,16 @@ export function NotificacionesPage() {
           }}
         />
       )}
+
+      {/* Jos 2026-11-30 (Asana #1220488881277680): modal del chat de
+          autorización DG/DCM. Se abre cuando el asesor pica desde su campanita
+          la tarea 'Autorización DG - Chat'. */}
+      <AutorizacionChatModal
+        isOpen={!!chatAutorizacionIdquote}
+        onClose={() => setChatAutorizacionIdquote(null)}
+        idquote={chatAutorizacionIdquote || ''}
+      />
+
 
       {/* Modal de Editar Solicitud (para tareas de rechazo de solicitud) */}
       <CreateSolicitudModal
