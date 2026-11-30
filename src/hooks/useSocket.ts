@@ -87,6 +87,8 @@ export const SOCKET_EVENTS = {
   TICKET_MENSAJE_NUEVO: 'ticket:mensaje:nuevo',
   TICKET_STATUS_CHANGED: 'ticket:status:changed',
   TICKET_CHAT_NUEVO: 'ticket:chat:nuevo',
+  // Jos 2026-11-30 (Asana #1220488881277680): chat de autorizaciones DG/DCM.
+  AUTORIZACION_CHAT_NUEVO: 'autorizacion:chat:nuevo',
 
   // Historial de Acciones
   HISTORIAL_NUEVA: 'historial:nueva',
@@ -1444,6 +1446,30 @@ export function useSocketTicketChat(ticketId: number | null, onNuevoMensaje: () 
 /**
  * Hook para escuchar mensajes del chat de soporte de un ticket
  */
+// Jos 2026-11-30: hook del chat de autorizaciones DG/DCM. Se une al room
+// `autorizacion-chat-<idquote>` para recibir mensajes en tiempo real.
+export function useSocketAutorizacionChat(idquote: string | null, onNuevoMensaje: () => void) {
+  const joinedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!idquote) return;
+    const socket = getSocket();
+    if (joinedRef.current !== idquote) {
+      if (joinedRef.current) socket.emit('leave-autorizacion-chat', joinedRef.current);
+      socket.emit('join-autorizacion-chat', idquote);
+      joinedRef.current = idquote;
+    }
+    socket.on(SOCKET_EVENTS.AUTORIZACION_CHAT_NUEVO, onNuevoMensaje);
+    return () => {
+      socket.off(SOCKET_EVENTS.AUTORIZACION_CHAT_NUEVO, onNuevoMensaje);
+      if (joinedRef.current) {
+        socket.emit('leave-autorizacion-chat', joinedRef.current);
+        joinedRef.current = null;
+      }
+    };
+  }, [idquote, onNuevoMensaje]);
+}
+
 export function useSocketTicketChatSoporte(ticketId: number | null, onNuevoMensaje: () => void) {
   const joinedRef = useRef<number | null>(null);
 
