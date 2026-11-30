@@ -220,13 +220,19 @@ function OMDigitalGalleryModal({
   );
 }
 
+type TabType = 'cat' | 'ocupacion-digital' | 'udc' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
+
 interface OrdenesMontajeModalProps {
   isOpen: boolean;
   onClose: () => void;
   canExport?: boolean;
+  // Jos 2026-11-30: cuando se abre desde el Gestor de Artes de una campaña,
+  // se pasa el campaniaId para filtrar server-side y el tab inicial (tradicional
+  // vs digital) para arrancar en la pestaña que corresponde a la vista del
+  // Gestor donde se picó el botón.
+  campaniaId?: number;
+  initialTab?: TabType;
 }
-
-type TabType = 'cat' | 'ocupacion-digital' | 'udc' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
 
 // Limpia el nombre de un arte quitando el prefijo de Digital Ocean Spaces
 // (formato: "<timestamp>-<hash>-<nombreReal>.<ext>") y la extensión.
@@ -511,10 +517,10 @@ function formatDate(dateStr: string | null): string {
   return date.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: OrdenesMontajeModalProps) {
+export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campaniaId, initialTab }: OrdenesMontajeModalProps) {
   useModalTracker('Órdenes de Montaje', isOpen);
   const isDark = useThemeStore((s) => s.theme) === 'dark';
-  const [activeTab, setActiveTab] = useState<TabType>('cat');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab ?? 'cat');
   const contentRef = useRef<HTMLDivElement>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 100;
@@ -734,11 +740,12 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
 
   // Query for CAT data
   const { data: catData, isLoading: isLoadingCAT } = useQuery({
-    queryKey: ['ordenes-montaje-cat', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter],
+    queryKey: ['ordenes-montaje-cat', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter, campaniaId],
     queryFn: () => campanasService.getOrdenMontajeCAT({
       status: status || undefined,
       ...apiCatorcenaRange,
       ocupacion: ocupacionFilter,
+      campania_id: campaniaId,
     }),
     enabled: isOpen && (activeTab === 'cat' || activeTab === 'digital' || activeTab === 'ocupacion-digital' || activeTab === 'udc'),
   });
@@ -748,11 +755,12 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
 
   // Query for INVIAN data
   const { data: invianData, isLoading: isLoadingINVIAN } = useQuery({
-    queryKey: ['ordenes-montaje-invian', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter],
+    queryKey: ['ordenes-montaje-invian', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter, campaniaId],
     queryFn: () => campanasService.getOrdenMontajeINVIAN({
       status: status || undefined,
       ...apiCatorcenaRange,
       ocupacion: ocupacionFilter,
+      campania_id: campaniaId,
     }),
     enabled: isOpen && (activeTab === 'invian' || activeTab === 'invian-digital' || activeTab === 'invian-unmas'),
   });

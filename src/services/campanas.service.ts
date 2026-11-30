@@ -1637,6 +1637,9 @@ async getUsuarios(): Promise<{ id: number; nombre: string }[]> {
     yearInicio?: number;
     yearFin?: number;
     ocupacion?: 'vendido' | 'disponible' | 'todo';
+    // Jos 2026-11-30: cuando la Orden de Montaje se abre desde el Gestor de
+    // Artes de una campaña, se pasa el id para que el back filtre server-side.
+    campania_id?: number;
   } = {}): Promise<OrdenMontajeCAT[]> {
     const response = await api.get<ApiResponse<OrdenMontajeCAT[]>>('/campanas/ordenes-montaje/cat', { params });
     if (!response.data.success || !response.data.data) {
@@ -1652,6 +1655,7 @@ async getUsuarios(): Promise<{ id: number; nombre: string }[]> {
     yearInicio?: number;
     yearFin?: number;
     ocupacion?: 'vendido' | 'disponible' | 'todo';
+    campania_id?: number;
   } = {}): Promise<OrdenMontajeINVIAN[]> {
     const response = await api.get<ApiResponse<OrdenMontajeINVIAN[]>>('/campanas/ordenes-montaje/invian', { params });
     if (!response.data.success || !response.data.data) {

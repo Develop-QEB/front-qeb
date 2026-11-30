@@ -95,6 +95,7 @@ import { LinkPreview } from '../../components/ui/LinkPreview';
 import { exportVersionarioArtesMulti, buildVersionarioArtesPreview } from '../../utils/exportVersionarioArtes';
 import type { VersionarioArtesPreview, VersionarioArtesMultiArgs } from '../../utils/exportVersionarioArtes';
 import { VersionarioArtesPreviewModal } from './VersionarioArtesPreviewModal';
+import { OrdenesMontajeModal } from './OrdenesMontajeModal';
 import * as XLSX from 'xlsx';
 import { CargaCsvModal } from './CargaCsvModal';
 
@@ -15797,6 +15798,12 @@ export function TareaSeguimientoPage() {
   const [versionarioPreview, setVersionarioPreview] = useState<VersionarioArtesPreview | null>(null);
   const [versionarioRawData, setVersionarioRawData] = useState<VersionarioArtesMultiArgs['campanas'] | null>(null);
   const [versionarioDownloading, setVersionarioDownloading] = useState(false);
+  // Jos 2026-11-30: Orden de Montaje desde el Gestor de Artes — abre el modal
+  // existente filtrado server-side por la campaña actual. `initialTab` arranca
+  // en la pestaña que corresponde a la vista del Gestor donde se picó el botón
+  // (tradicional → 'invian', digital → 'invian-digital').
+  const [ordenesMontajeOpen, setOrdenesMontajeOpen] = useState(false);
+  const [ordenesMontajeInitialTab, setOrdenesMontajeInitialTab] = useState<'invian' | 'invian-digital'>('invian');
   const [parentAddedArtes, setParentAddedArtes] = useState<ArteExistente[]>([]);
   const [isTaskDetailModalOpen, setIsTaskDetailModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<TaskRow | null>(null);
@@ -19720,6 +19727,29 @@ export function TareaSeguimientoPage() {
                     </span>
                   </button>
                 )}
+                {/* Jos 2026-11-30: Orden de Montaje desde el sub-tab Aprobado
+                    del Gestor de Artes — abre el modal existente pero filtrado
+                    por la campaña actual. El tab inicial lo elige la selección
+                    del usuario: si todos los seleccionados son Digital arranca
+                    en 'invian-digital', si no en 'invian' (tradicional VP). */}
+                {activeEstadoArteTab === 'aprobado' && (
+                  <button
+                    onClick={() => {
+                      const seleccionados = Array.from(selectedAprobadosIds)
+                        .map(id => selectedInventoryItems.find(it => it.id === id))
+                        .filter((it): it is NonNullable<typeof it> => !!it);
+                      const todosDigital = seleccionados.length > 0
+                        && seleccionados.every(it => it.tradicional_digital === 'Digital');
+                      setOrdenesMontajeInitialTab(todosDigital ? 'invian-digital' : 'invian');
+                      setOrdenesMontajeOpen(true);
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors bg-indigo-900/50 hover:bg-indigo-900/70 border-indigo-500/30`}
+                    title="Abrir Orden de Montaje de esta campaña"
+                  >
+                    <ClipboardList className="h-3.5 w-3.5 text-indigo-300" />
+                    <span className="text-indigo-200">Orden de Montaje</span>
+                  </button>
+                )}
                 {permissions.canEditGestionArtes && (
                 <div className="flex items-center gap-2">
                   <button
@@ -23237,6 +23267,16 @@ Por favor registra la cantidad de impresiones recibidas.`,
         isLoading={isExportingVersionarioArtes && !versionarioPreview}
         isDownloading={versionarioDownloading}
         onDownload={handleDownloadVersionarioFromPreview}
+      />
+
+      {/* Jos 2026-11-30: Orden de Montaje del Gestor de Artes — mismo modal que
+          Campañas > Órdenes de Montaje pero filtrado server-side por la campaña
+          actual (ver OrdenesMontajeModalProps.campaniaId). */}
+      <OrdenesMontajeModal
+        isOpen={ordenesMontajeOpen}
+        onClose={() => setOrdenesMontajeOpen(false)}
+        campaniaId={campanaId}
+        initialTab={ordenesMontajeInitialTab}
       />
 
     </div>
