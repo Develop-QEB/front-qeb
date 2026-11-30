@@ -24,6 +24,8 @@ import {
   excelFondoOrigen, pdfEstiloCompartir, ORIGEN_COLOR, ORIGEN_LABEL, ORIGEN_LEYENDA, PDF_ORIGEN_FONDO,
 } from './origenReserva';
 import { UdcReservadosTable } from './UdcReservadosTable';
+import { UdcMapaAeropuerto } from './UdcMapaAeropuerto';
+import { udcMapaCoord } from '../../lib/udc';
 import type { InventarioReservado as SvcInventarioReservado } from '../../services/propuestas.service';
 
 // Config UNICA de Google Maps (mismo id/key/libraries en toda la app) para
@@ -1128,6 +1130,27 @@ export function ClientePropuestaPage() {
             isDark={false}
             tipoPeriodo={tipoPeriodo}
           />
+        )}
+
+        {/* UDC: mapa del aeropuerto (AICM T1). NO es mapa geo (por eso antes se
+            ocultaba por error): es el plano de la terminal con las pantallas
+            reservadas marcadas. Se muestra igual que en la vista compartir interna
+            (CompartirPropuestaPage). Solo si alguna reservada cae en un plano, si no
+            saldría todo gris. Vista pública = light. */}
+        {esUDC && filteredInventario.some(i => udcMapaCoord(i.codigo_unico)) && (
+          <div className="rounded-2xl border overflow-hidden bg-white border-cyan-200">
+            <div className="px-5 py-4 border-b flex items-center gap-2 border-cyan-100 bg-cyan-50/60">
+              <MapIcon className="h-4 w-4 text-cyan-600" />
+              <h3 className="text-sm font-semibold text-cyan-700">Ubicación en el aeropuerto</h3>
+              <span className="text-xs text-gray-400">AICM · Terminal 1</span>
+            </div>
+            <div className="p-3 sm:p-4 overflow-x-auto">
+              <UdcMapaAeropuerto
+                reservados={new Set(filteredInventario.map(i => i.codigo_unico || ''))}
+                isDark={false}
+              />
+            </div>
+          </div>
         )}
 
         {/* Resumen de Caras - Tabla principal (oculto en UDC) */}
