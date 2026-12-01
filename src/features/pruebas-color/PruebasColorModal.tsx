@@ -2155,6 +2155,39 @@ function AtenderTareaModal({
   const esImpresion = tarea.tipo === 'Impresión';
   const esRecepcion = tarea.tipo === 'Recepción';
   const esRevisionAnticipada = prueba.tipo === 'revision_anticipada';
+
+  // Jos 2026-12-01 (Fase 5): si la tarea pertenece a una carpeta
+  // (multi-carpeta), extraer su info del contenido para mostrar un bloque
+  // informativo arriba: nombre articulo + enlace cliente (readonly) + enlace
+  // interno. En Seguimiento muestra ambos; en Corrección y Recepción/
+  // Impresión solo el interno (el cliente queda atrás en el flujo según el
+  // acuerdo con Jos).
+  const carpetaInfo = useMemo((): {
+    id: number;
+    nombre: string;
+    enlaceCliente: string | null;
+    enlaceInterno: string | null;
+  } | null => {
+    if (!tarea.contenido) return null;
+    try {
+      const c = JSON.parse(tarea.contenido) as {
+        carpetaId?: number;
+        carpetaNombre?: string;
+        enlaceCliente?: string | null;
+        enlaceInterno?: string | null;
+      };
+      if (!c.carpetaId || !c.carpetaNombre) return null;
+      return {
+        id: c.carpetaId,
+        nombre: c.carpetaNombre,
+        enlaceCliente: c.enlaceCliente ?? null,
+        enlaceInterno: c.enlaceInterno ?? null,
+      };
+    } catch { return null; }
+  }, [tarea.contenido]);
+  // Jos 2026-12-01: en Impresion/Recepcion NO mostrar enlace cliente (queda
+  // atrás en revisión). En Seguimiento y Corrección sí se muestra el cliente.
+  const mostrarEnlaceCliente = !!carpetaInfo && (esSeguimiento || tarea.tipo === 'Corrección');
   // Jos 2026-11-27: la tarea Corrección queda SOLO LECTURA cuando ya fue
   // atendida (asesor ya reenvió y nueva Revisión creada). Antes el modal
   // seguía mostrando el form "Subir nueva versión" aunque la tarea estaba
@@ -2578,6 +2611,44 @@ function AtenderTareaModal({
 
         {/* Body (scrolleable para que crezca sin desbordar) */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* Jos 2026-12-01 (Fase 5): bloque informativo de la carpeta cuando
+              la tarea viene del flujo multi-carpeta (Seguimiento, Corrección,
+              Impresión, Recepción). Muestra nombre artículo + enlaces. El
+              enlace cliente solo aparece en Seguimiento y Corrección; el
+              interno aparece en los 4. */}
+          {carpetaInfo && (
+            <div className={`rounded-lg border p-3 space-y-1.5 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>Carpeta</span>
+                <span className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{carpetaInfo.nombre}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-1 text-[11px]">
+                {mostrarEnlaceCliente && (
+                  <div>
+                    <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Cliente:</span>
+                    {carpetaInfo.enlaceCliente ? (
+                      <a href={carpetaInfo.enlaceCliente} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={carpetaInfo.enlaceCliente}>
+                        {carpetaInfo.enlaceCliente}
+                      </a>
+                    ) : (
+                      <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace del cliente)</span>
+                    )}
+                  </div>
+                )}
+                <div>
+                  <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Interno:</span>
+                  {carpetaInfo.enlaceInterno ? (
+                    <a href={carpetaInfo.enlaceInterno} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={carpetaInfo.enlaceInterno}>
+                      {carpetaInfo.enlaceInterno}
+                    </a>
+                  ) : (
+                    <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace interno)</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Jos 2026-11-27: Seguimiento batch — lista de N artes aprobados.
               Al Finalizar la tarea, el back aprueba las N pruebas de una vez
               (onFinalizarTareaSeguimiento itera pruebaColorIds). */}
