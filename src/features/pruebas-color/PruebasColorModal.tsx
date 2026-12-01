@@ -123,16 +123,25 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
   // + Bonificacion del mismo mueble). Al solicitar, se crea una prueba por
   // cada circuito seleccionado.
   const [scIds, setScIds] = useState<number[]>(initialScId ? [initialScId] : []);
-  // Jos 2026-10-23: carga multiple. Antes era 1 arte compartido entre N
-  // circuitos (N pruebas iguales). Ahora cada slot es un arte distinto, y al
-  // enviar se crea el producto cartesiano (scIds x artes) -> N*M pruebas, cada
-  // una con 1 arte. Cada slot mantiene su propio archivo subido + link + nombre.
-  const [artes, setArtes] = useState<SlotArte[]>([crearSlotArte()]);
+  // Jos 2026-12-01 (Fase 3): carga por "carpetas". Cada artículo único de
+  // los circuitos seleccionados = 1 carpeta con su propio enlace_cliente y
+  // su array de artes (uno o varios). Al enviar se crean N carpetas + UNA
+  // tarea de revisión agrupando todo.
+  //
+  // Antes (legacy, se mantiene en el back): `artes` plano con producto
+  // cartesiano circuitos × artes → UNA tarea por circuito. Se reemplaza aquí
+  // por el modelo de carpetas; se conserva un slot vacío del legacy para
+  // caso edge (0 carpetas aún → mostramos placeholder).
+  const [carpetasForm, setCarpetasForm] = useState<Record<string, { enlaceCliente: string; artes: SlotArte[] }>>({});
   const [notas, setNotas] = useState('');
   const [error, setError] = useState<string | null>(null);
-  // Flag global: true si CUALQUIER slot esta subiendo archivo. Evita que el
-  // usuario envie el formulario mientras hay un upload en vuelo.
-  const subiendoAlguno = artes.some(a => a.uploading);
+  // Flag global: true si CUALQUIER slot (en cualquier carpeta) esta subiendo.
+  const subiendoAlguno = useMemo(() => {
+    for (const c of Object.values(carpetasForm)) {
+      if (c.artes.some(a => a.uploading)) return true;
+    }
+    return false;
+  }, [carpetasForm]);
 
   // Tab activo del modal rediseñado (#252). Pestañas: 'pruebas' (listado de
   // pruebas existentes agrupadas por circuito) y 'nueva' (formulario de
@@ -162,7 +171,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
   useEffect(() => {
     if (isOpen) {
       setScIds(initialScId ? [initialScId] : []);
-      setArtes([crearSlotArte()]);
+      setCarpetasForm({});
       setNotas('');
       setError(null);
       setActiveTab(initialTab || 'pruebas');
@@ -309,16 +318,17 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
   // Jos 2026-11-24: crear multiples pruebas en UN solo batch — el back
   // agrupa todos los artes de un mismo circuito en UNA sola tarea de
   // Revisión (antes eran N tareas sueltas).
+  // Jos 2026-12-01 (Fase 3): usamos el endpoint nuevo de carpetas en lugar del
+  // batch legacy. El payload lleva N carpetas (una por articulo unico) con sus
+  // circuitos + artes + enlace cliente; el back crea UNA sola tarea de
+  // revision agrupando todo.
   const createMutation = useMutation({
-    mutationFn: async (input: Parameters<typeof pruebasColorService.crearBatch>[0]) => {
-      await pruebasColorService.crearBatch(input);
+    mutationFn: async (input: Parameters<typeof pruebasColorService.crearSolicitudCarpetas>[0]) => {
+      await pruebasColorService.crearSolicitudCarpetas(input);
     },
     onSuccess: () => {
-      setArtes([crearSlotArte()]);
+      setCarpetasForm({});
       setNotas('');
-      // Jos 2026-10-12: resetear scIds para que el tab Pruebas muestre
-      // TODAS las pruebas (incluidas aprobadas/rechazadas de otros
-      // circuitos) y no solo las del circuito que se acaba de elegir.
       setScIds(initialScId ? [initialScId] : []);
       queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'propuesta', propuestaId] });
     },
@@ -346,6 +356,44 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     const caras = carasQuery.data || [];
     return scIds.map(id => caras.find(c => c.id === id)).filter(Boolean) as SolicitudCara[];
   }, [carasQuery.data, scIds]);
+
+  // Jos 2026-12-01 (Fase 3): agrupa los circuitos seleccionados por artículo
+  // único. Cada entrada = 1 "carpeta" visible en el form. El orden es estable
+  // (alfa por articulo) para que el usuario no vea saltar las cards al
+  // agregar/quitar circuitos. Clave: nombre_articulo (o 'Sin articulo').
+  const carpetasAgrupadas = useMemo(() => {
+    const map = new Map<string, SolicitudCara[]>();
+    for (const c of circuitosSeleccionados) {
+      const k = c.articulo || 'Sin articulo';
+      const arr = map.get(k) || [];
+      arr.push(c);
+      map.set(k, arr);
+    }
+    return Array.from(map.entries())
+      .map(([articulo, caras]) => ({ articulo, caras }))
+      .sort((a, b) => a.articulo.localeCompare(b.articulo));
+  }, [circuitosSeleccionados]);
+
+  // Sincroniza el state de carpetasForm con los articulos actualmente
+  // seleccionados: alta de nuevos (1 slot vacio + enlace cliente vacio) y
+  // baja de articulos que ya no estan seleccionados. Los artes y enlaces de
+  // carpetas que permanecen se conservan intactos — evita que al quitar y
+  // reagregar un circuito el usuario pierda su carga.
+  const carpetasAgrupadasKey = carpetasAgrupadas.map(c => c.articulo).join('|');
+  useEffect(() => {
+    setCarpetasForm(prev => {
+      const next: Record<string, { enlaceCliente: string; artes: SlotArte[] }> = {};
+      for (const g of carpetasAgrupadas) {
+        if (prev[g.articulo]) {
+          next[g.articulo] = prev[g.articulo];
+        } else {
+          next[g.articulo] = { enlaceCliente: '', artes: [crearSlotArte()] };
+        }
+      }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carpetasAgrupadasKey]);
 
   // Agrupacion de pruebas por circuito para el tab "Pruebas". Mantiene el
   // orden de circuitos de la propuesta y pone al final cualquier prueba
@@ -398,55 +446,82 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
   // indicado por el primer file, y los demas files se agregan como slots
   // nuevos al final. Nombre_arte se autogenera del filename si el slot no
   // tiene nombre todavia.
-  const handleUploadFiles = async (slotId: string, files: File[]) => {
+  // Jos 2026-12-01 (Fase 3): operaciones de slot ahora anidadas por carpeta
+  // (articulo). Cada carpeta tiene su propio array de artes. El API es el
+  // mismo pero ahora lleva `articulo` para localizar la carpeta correcta.
+  const handleUploadFiles = async (articulo: string, slotId: string, files: File[]) => {
     if (!files.length) return;
     setError(null);
-    // Marca el slot destino como "uploading" para feedback inmediato.
-    setArtes(prev => prev.map(s => s.id === slotId ? { ...s, uploading: true } : s));
+    setCarpetasForm(prev => {
+      const target = prev[articulo];
+      if (!target) return prev;
+      return { ...prev, [articulo]: { ...target, artes: target.artes.map(s => s.id === slotId ? { ...s, uploading: true } : s) } };
+    });
     try {
-      // Sube todos en paralelo.
       const uploads = await Promise.all(
         files.map(f => uploadsService.uploadFile(f, 'pruebas-color').then(r => ({ file: f, url: r.url }))),
       );
-      setArtes(prev => {
-        const idx = prev.findIndex(s => s.id === slotId);
+      setCarpetasForm(prev => {
+        const target = prev[articulo];
+        if (!target) return prev;
+        const nextArtes = [...target.artes];
+        const idx = nextArtes.findIndex(s => s.id === slotId);
         if (idx === -1) return prev;
-        const next = [...prev];
-        // Primer upload reemplaza el slot destino.
         const first = uploads[0];
-        next[idx] = {
-          ...next[idx],
+        nextArtes[idx] = {
+          ...nextArtes[idx],
           file: first.file,
           url: first.url,
-          // Autogenera nombre si estaba vacio: filename sin extension.
-          nombreArte: next[idx].nombreArte || sanitizeNombreArte(first.file.name),
+          nombreArte: nextArtes[idx].nombreArte || sanitizeNombreArte(first.file.name),
           uploading: false,
         };
-        // Resto: slots nuevos al final.
         for (let i = 1; i < uploads.length; i++) {
-          next.push({
+          nextArtes.push({
             ...crearSlotArte(),
             file: uploads[i].file,
             url: uploads[i].url,
             nombreArte: sanitizeNombreArte(uploads[i].file.name),
           });
         }
-        return next;
+        return { ...prev, [articulo]: { ...target, artes: nextArtes } };
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error al subir archivo');
-      setArtes(prev => prev.map(s => s.id === slotId ? { ...s, uploading: false } : s));
+      setCarpetasForm(prev => {
+        const target = prev[articulo];
+        if (!target) return prev;
+        return { ...prev, [articulo]: { ...target, artes: target.artes.map(s => s.id === slotId ? { ...s, uploading: false } : s) } };
+      });
     }
   };
 
-  const actualizarSlot = (slotId: string, patch: Partial<SlotArte>) => {
-    setArtes(prev => prev.map(s => s.id === slotId ? { ...s, ...patch } : s));
+  const actualizarSlot = (articulo: string, slotId: string, patch: Partial<SlotArte>) => {
+    setCarpetasForm(prev => {
+      const target = prev[articulo];
+      if (!target) return prev;
+      return { ...prev, [articulo]: { ...target, artes: target.artes.map(s => s.id === slotId ? { ...s, ...patch } : s) } };
+    });
   };
-  const quitarSlot = (slotId: string) => {
-    setArtes(prev => prev.length <= 1 ? prev : prev.filter(s => s.id !== slotId));
+  const quitarSlot = (articulo: string, slotId: string) => {
+    setCarpetasForm(prev => {
+      const target = prev[articulo];
+      if (!target || target.artes.length <= 1) return prev;
+      return { ...prev, [articulo]: { ...target, artes: target.artes.filter(s => s.id !== slotId) } };
+    });
   };
-  const agregarSlot = () => {
-    setArtes(prev => [...prev, crearSlotArte()]);
+  const agregarSlot = (articulo: string) => {
+    setCarpetasForm(prev => {
+      const target = prev[articulo];
+      if (!target) return prev;
+      return { ...prev, [articulo]: { ...target, artes: [...target.artes, crearSlotArte()] } };
+    });
+  };
+  const actualizarEnlaceCliente = (articulo: string, enlaceCliente: string) => {
+    setCarpetasForm(prev => {
+      const target = prev[articulo];
+      if (!target) return prev;
+      return { ...prev, [articulo]: { ...target, enlaceCliente } };
+    });
   };
 
   if (!isOpen) return null;
@@ -811,15 +886,18 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       isDark={isDark}
                     />
                     {(() => {
-                      // Jos 2026-10-23: avisa total de pruebas que se crearan
-                      // (producto cartesiano circuitos x artes con contenido).
-                      const artesConContenido = artes.filter(a => a.url || a.enlaceExterno.trim()).length;
-                      const artesTotal = Math.max(artesConContenido, 1);
-                      const total = scIds.length * artesTotal;
-                      if (total <= 1) return null;
+                      // Jos 2026-12-01 (Fase 3): resumen del total de artes
+                      // que se van a mandar (suma por todas las carpetas).
+                      let artesTotal = 0;
+                      for (const c of Object.values(carpetasForm)) {
+                        for (const a of c.artes) {
+                          if (a.url) artesTotal++;
+                        }
+                      }
+                      if (artesTotal === 0 && carpetasAgrupadas.length === 0) return null;
                       return (
                         <p className={`mt-2 text-[11px] ${isDark ? 'text-amber-300/80' : 'text-amber-700'}`}>
-                          Se crearán {total} pruebas ({scIds.length} circuito{scIds.length === 1 ? '' : 's'} × {artesTotal} arte{artesTotal === 1 ? '' : 's'}).
+                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total.
                         </p>
                       );
                     })()}
@@ -827,107 +905,146 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                 )}
               </div>
 
-              <div className="space-y-3">
-                {/* Jos 2026-10-23: carga multiple. Cada slot es un arte
-                    independiente (archivo subido Y/O link + nombre). Al enviar
-                    se crea el producto cartesiano (circuitos x artes). */}
-                <div className="flex items-center justify-between">
-                  <label className={labelCls}>Arte(s) *</label>
-                  {artes.length > 1 && (
-                    <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                      {artes.length} artes
-                    </span>
-                  )}
+              {/* Jos 2026-12-01 (Fase 3): un bloque "carpeta" por artículo
+                  único. Dentro de cada carpeta: enlace cliente (editable) +
+                  slots de artes. Al enviar se crea UNA solicitud con N
+                  carpetas y UNA tarea de revisión para todas. */}
+              {carpetasAgrupadas.length === 0 ? (
+                <div className={`rounded-lg border-2 border-dashed p-6 text-center text-xs ${isDark ? 'border-zinc-700 text-zinc-500' : 'border-gray-300 text-gray-500'}`}>
+                  Selecciona al menos un artículo arriba para cargar sus artes.
                 </div>
-                <div className="space-y-3">
-                  {artes.map((slot, idx) => {
-                    const linkInvalido = slot.enlaceExterno.trim() && !esUrlValido(slot.enlaceExterno);
+              ) : (
+                <div className="space-y-4">
+                  {carpetasAgrupadas.map(g => {
+                    const carpeta = carpetasForm[g.articulo];
+                    if (!carpeta) return null;
+                    const plaza = g.caras[0].plaza || g.caras[0].ciudad || g.caras[0].estados || 'Sin plaza';
+                    const formato = g.caras[0].formato || 'Sin formato';
+                    // Resumen catorcenas únicas / circuitos
+                    const periodosUnicos = new Set<string>();
+                    for (const c of g.caras) {
+                      if (c.inicio_periodo && c.fin_periodo) periodosUnicos.add(`${c.inicio_periodo}|${c.fin_periodo}`);
+                    }
                     return (
-                      <div
-                        key={slot.id}
-                        className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-800' : 'bg-gray-50 border-gray-200'}`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-[11px] font-semibold ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
-                            Arte {idx + 1}
-                          </span>
-                          {artes.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => quitarSlot(slot.id)}
-                              className={`inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded ${isDark ? 'text-zinc-400 hover:text-red-300 hover:bg-red-500/10' : 'text-gray-500 hover:text-red-700 hover:bg-red-50'}`}
-                              title="Quitar este arte"
-                            >
-                              <Trash2 className="h-3 w-3" /> Quitar
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <label
-                            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium cursor-pointer border transition-colors ${
-                              isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800'
-                                     : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
-                            } ${slot.uploading ? 'opacity-60 cursor-not-allowed' : ''}`}
-                          >
-                            {slot.uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                            {slot.uploading ? 'Subiendo...' : slot.url ? 'Cambiar archivo' : 'Subir archivo(s)'}
-                            <input
-                              type="file"
-                              multiple
-                              className="hidden"
-                              disabled={slot.uploading}
-                              onChange={e => {
-                                const files = Array.from(e.target.files || []);
-                                if (files.length) handleUploadFiles(slot.id, files);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-                          {slot.url && (
-                            <a href={slot.url} target="_blank" rel="noreferrer" className={`text-xs underline truncate max-w-[260px] inline-flex items-center gap-1 ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`} title={slot.file?.name || slot.url}>
-                              <FileImage className="h-3 w-3" />
-                              {slot.file?.name || 'archivo subido'}
-                            </a>
-                          )}
-                        </div>
-                        {/* Jos 2026-10-12: puede coexistir con el archivo subido. */}
-                        <div>
-                          <div className={`text-[10px] uppercase tracking-wide font-semibold mb-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                            Y / o pega un link (Drive, Dropbox, etc.)
+                      <div key={g.articulo} className={`rounded-lg border ${isDark ? 'border-fuchsia-500/30 bg-fuchsia-500/5' : 'border-fuchsia-200 bg-fuchsia-50/40'}`}>
+                        <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 ${isDark ? 'border-fuchsia-500/30' : 'border-fuchsia-200'}`}>
+                          <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                            <span className={`text-sm font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{g.articulo}</span>
+                            <span className={`text-[11px] truncate max-w-[280px] ${isDark ? 'text-fuchsia-300/80' : 'text-fuchsia-700'}`}>
+                              {formato} · {plaza}
+                            </span>
                           </div>
-                          <input
-                            type="url"
-                            className={inputCls}
-                            value={slot.enlaceExterno}
-                            onChange={e => actualizarSlot(slot.id, { enlaceExterno: e.target.value })}
-                            placeholder="https://drive.google.com/..."
-                          />
-                          {linkInvalido && (
-                            <div className={`text-[11px] mt-1 flex items-center gap-1 ${isDark ? 'text-red-300' : 'text-red-600'}`}>
-                              <AlertCircle className="h-3 w-3" /> Debe comenzar con http:// o https://
-                            </div>
-                          )}
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-100' : 'bg-fuchsia-100 text-fuchsia-800'}`}>
+                            {g.caras.length} circuito{g.caras.length === 1 ? '' : 's'} · {periodosUnicos.size || '?'} catorcena{periodosUnicos.size === 1 ? '' : 's'}
+                          </span>
                         </div>
-                        <div>
-                          <label className={labelCls}>Nombre del arte *</label>
-                          <input
-                            className={inputCls}
-                            value={slot.nombreArte}
-                            onChange={e => actualizarSlot(slot.id, { nombreArte: e.target.value })}
-                            placeholder="Ej. Arte v1 - versión CMYK"
-                          />
+                        <div className="p-3 space-y-3">
+                          {/* Jos 2026-12-01: enlace cliente a nivel carpeta.
+                              Es el que les pasa el cliente; vive solo en
+                              revisión/correcciones/aprobación. No va al
+                              flujo de impresión/recepción. */}
+                          <div>
+                            <label className={labelCls}>
+                              Enlace cliente (opcional)
+                            </label>
+                            <input
+                              type="url"
+                              className={inputCls}
+                              value={carpeta.enlaceCliente}
+                              onChange={e => actualizarEnlaceCliente(g.articulo, e.target.value)}
+                              placeholder="Link del cliente (Drive, WeTransfer, etc.)"
+                            />
+                            <p className={`text-[10px] mt-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                              Visible solo en revisión y correcciones. No se propaga a impresión/recepción.
+                            </p>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className={labelCls}>Arte(s) *</label>
+                              {carpeta.artes.length > 1 && (
+                                <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                                  {carpeta.artes.length} artes
+                                </span>
+                              )}
+                            </div>
+                            <div className="space-y-3">
+                              {carpeta.artes.map((slot, idx) => (
+                                <div
+                                  key={slot.id}
+                                  className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-800' : 'bg-white border-gray-200'}`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className={`text-[11px] font-semibold ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
+                                      Arte {idx + 1}
+                                    </span>
+                                    {carpeta.artes.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => quitarSlot(g.articulo, slot.id)}
+                                        className={`inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded ${isDark ? 'text-zinc-400 hover:text-red-300 hover:bg-red-500/10' : 'text-gray-500 hover:text-red-700 hover:bg-red-50'}`}
+                                        title="Quitar este arte"
+                                      >
+                                        <Trash2 className="h-3 w-3" /> Quitar
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <label
+                                      className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium cursor-pointer border transition-colors ${
+                                        isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800'
+                                               : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                                      } ${slot.uploading ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                    >
+                                      {slot.uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                                      {slot.uploading ? 'Subiendo...' : slot.url ? 'Cambiar archivo' : 'Subir archivo(s)'}
+                                      <input
+                                        type="file"
+                                        multiple
+                                        className="hidden"
+                                        disabled={slot.uploading}
+                                        onChange={e => {
+                                          const files = Array.from(e.target.files || []);
+                                          if (files.length) handleUploadFiles(g.articulo, slot.id, files);
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                    {slot.url && (
+                                      <a href={slot.url} target="_blank" rel="noreferrer" className={`text-xs underline truncate max-w-[260px] inline-flex items-center gap-1 ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`} title={slot.file?.name || slot.url}>
+                                        <FileImage className="h-3 w-3" />
+                                        {slot.file?.name || 'archivo subido'}
+                                      </a>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <label className={labelCls}>Nombre del arte *</label>
+                                    <input
+                                      className={inputCls}
+                                      value={slot.nombreArte}
+                                      onChange={e => actualizarSlot(g.articulo, slot.id, { nombreArte: e.target.value })}
+                                      placeholder="Ej. Arte v1 - versión CMYK"
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => agregarSlot(g.articulo)}
+                                className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-dashed transition-colors ${isDark ? 'border-zinc-700 text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200' : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-gray-700'}`}
+                              >
+                                <Plus className="h-3 w-3" /> Agregar otro arte
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     );
                   })}
-                  <button
-                    type="button"
-                    onClick={agregarSlot}
-                    className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-dashed transition-colors ${isDark ? 'border-zinc-700 text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200' : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-gray-700'}`}
-                  >
-                    <Plus className="h-3 w-3" /> Agregar otro arte
-                  </button>
                 </div>
+              )}
+
+              <div className="space-y-3">
                 <div>
                   <label className={labelCls}>Notas (opcional)</label>
                   <textarea className={`${inputCls} resize-none`} rows={3} value={notas} onChange={e => setNotas(e.target.value)} placeholder="Instrucciones para el proveedor, especificaciones de color, etc." />
@@ -951,62 +1068,68 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                   <button
                     onClick={async () => {
                       setError(null);
-                      if (scIds.length === 0) { setError('Selecciona al menos un circuito'); return; }
+                      if (carpetasAgrupadas.length === 0) { setError('Selecciona al menos un artículo'); return; }
                       if (subiendoAlguno) { setError('Espera a que terminen las subidas en curso'); return; }
-                      // Normalizar y validar cada slot. Solo se envian slots
-                      // con archivo o link (slot vacio se ignora para no
-                      // obligar al usuario a quitarlo manualmente).
-                      const slotsValidos: Array<{ archivo: string; enlace: string | null; nombre: string }> = [];
-                      for (let i = 0; i < artes.length; i++) {
-                        const s = artes[i];
-                        const enlaceLimpio = s.enlaceExterno.trim();
-                        const tieneArchivo = !!s.url;
-                        const tieneLink = !!enlaceLimpio;
-                        if (!tieneArchivo && !tieneLink) continue; // slot vacio: skip
-                        if (tieneLink && !esUrlValido(enlaceLimpio)) {
-                          setError(`Arte ${i + 1}: el link no es válido (debe comenzar con http:// o https://)`);
+                      // Jos 2026-12-01: construir payload de carpetas.
+                      // Validar: cada carpeta debe tener al menos 1 arte con archivo + nombre.
+                      // Enlace cliente opcional pero debe ser URL válida si viene.
+                      const carpetasPayload: Array<{
+                        nombre_articulo: string;
+                        sc_ids: number[];
+                        enlace_cliente: string | null;
+                        artes: Array<{ archivo: string; nombre_arte: string }>;
+                      }> = [];
+                      for (const g of carpetasAgrupadas) {
+                        const c = carpetasForm[g.articulo];
+                        if (!c) continue;
+                        const enlace = c.enlaceCliente.trim();
+                        if (enlace && !esUrlValido(enlace)) {
+                          setError(`Carpeta ${g.articulo}: el enlace cliente no es válido (debe iniciar con http:// o https://)`);
                           return;
                         }
-                        const nombreLimpio = s.nombreArte.trim();
-                        if (!nombreLimpio) {
-                          setError(`Arte ${i + 1}: el nombre del arte es requerido`);
+                        const artesOk: Array<{ archivo: string; nombre_arte: string }> = [];
+                        for (let i = 0; i < c.artes.length; i++) {
+                          const s = c.artes[i];
+                          if (!s.url) continue; // slot vacío: skip
+                          const nombre = s.nombreArte.trim();
+                          if (!nombre) {
+                            setError(`Carpeta ${g.articulo}, arte ${i + 1}: el nombre del arte es requerido`);
+                            return;
+                          }
+                          artesOk.push({ archivo: s.url, nombre_arte: nombre });
+                        }
+                        if (artesOk.length === 0) {
+                          setError(`Carpeta ${g.articulo}: sube al menos un archivo`);
                           return;
                         }
-                        slotsValidos.push({ archivo: s.url || '', enlace: enlaceLimpio || null, nombre: nombreLimpio });
+                        carpetasPayload.push({
+                          nombre_articulo: g.articulo,
+                          sc_ids: g.caras.map(c => c.id),
+                          enlace_cliente: enlace || null,
+                          artes: artesOk,
+                        });
                       }
-                      if (slotsValidos.length === 0) {
-                        setError('Sube un archivo o pega un link en al menos un arte');
+                      if (carpetasPayload.length === 0) {
+                        setError('No hay carpetas con artes para enviar');
                         return;
                       }
                       try {
-                        // Jos 2026-11-24: un solo request batch. El back
-                        // agrupa todos los artes del mismo circuito en UNA
-                        // tarea de Revision para que Diseno los apruebe/
-                        // rechace individual o masivo.
-                        const artes = scIds.flatMap(sc_id =>
-                          slotsValidos.map(a => ({
-                            sc_id,
-                            archivo: a.archivo,
-                            enlace_externo: a.enlace,
-                            nombre_arte: a.nombre,
-                            notas: notas.trim() || undefined,
-                          })),
-                        );
                         await createMutation.mutateAsync({
                           propuesta_id: propuestaId,
                           tipo: activeFlujo,
-                          artes,
+                          notas: notas.trim() || undefined,
+                          carpetas: carpetasPayload,
                         });
                         setActiveTab('pruebas');
                       } catch {
-                        // onError ya setea el error en el estado
+                        // onError ya setea el error
                       }
                     }}
                     disabled={
                       createMutation.isPending ||
                       subiendoAlguno ||
-                      scIds.length === 0 ||
-                      !artes.some(a => (a.url || a.enlaceExterno.trim()) && a.nombreArte.trim())
+                      carpetasAgrupadas.length === 0 ||
+                      !Object.values(carpetasForm).some(c => c.artes.some(a => a.url && a.nombreArte.trim()))
                     }
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-fuchsia-600 hover:bg-fuchsia-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >

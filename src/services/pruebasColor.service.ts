@@ -83,6 +83,30 @@ export interface ListarPruebaColorParams {
 // Seguimiento Prueba de color, Impresión y Recepción (Jos 2026-11-12:
 // se añaden Impresión y Recepción al drawer para gestionar el ciclo
 // completo del arte desde la misma vista).
+// Jos 2026-12-01 (Fase 3): carpeta/clasificación de pruebas por articulo unico.
+// Las nuevas solicitudes crean una fila aqui por articulo seleccionado + N
+// pruebas apuntando a ella. Retrocompat: pruebas viejas sin carpeta_id siguen
+// funcionando como estaban.
+export interface PruebaColorCarpeta {
+  id: number;
+  nombre_articulo: string;
+  tipo: TipoPrueba;
+  enlace_cliente: string | null;
+  enlace_interno: string | null;
+  solicitud_batch_id: string | null;
+  tarea_revision_id: number | null;
+  estatus: string;
+  created_at: string;
+  sc_ids: number[];
+  pruebas: Array<{
+    id: number;
+    archivo: string;
+    nombre_arte: string | null;
+    estatus: string;
+    version: number;
+  }>;
+}
+
 export interface TareaAsociadaPruebaColor {
   id: number;
   tipo: string | null;
@@ -215,6 +239,58 @@ export const pruebasColorService = {
       return data.data;
     } catch (err) {
       throw extractApiError(err, 'Error al crear batch de pruebas');
+    }
+  },
+
+  // Jos 2026-12-01 (Fase 3 carpetas): crea una solicitud con N "carpetas"
+  // (una por articulo unico), cada una con sus circuitos + artes + enlace
+  // cliente. El back crea UNA tarea de revision multi-carpeta que agrupa
+  // todo (vs el batch viejo que creaba una tarea por circuito).
+  async crearSolicitudCarpetas(input: {
+    propuesta_id: number;
+    tipo?: TipoPrueba;
+    notas?: string | null;
+    carpetas: Array<{
+      nombre_articulo: string;
+      sc_ids: number[];
+      enlace_cliente?: string | null;
+      artes: Array<{
+        archivo: string;
+        archivo_data?: string | null;
+        nombre_arte: string;
+      }>;
+    }>;
+  }): Promise<{
+    solicitud_batch_id: string;
+    tarea_revision_id: number | null;
+    carpetas: Array<{ id: number; nombre_articulo: string; sc_ids: number[]; pruebas_ids: number[] }>;
+  }> {
+    try {
+      const { data } = await api.post(`/pruebas-color/solicitud-carpetas`, input);
+      if (!data.success) throw new Error(data.error || 'Error al crear solicitud');
+      return data.data;
+    } catch (err) {
+      throw extractApiError(err, 'Error al crear solicitud');
+    }
+  },
+
+  async listarCarpetas(params: { propuesta_id: number; tipo?: TipoPrueba }): Promise<PruebaColorCarpeta[]> {
+    try {
+      const { data } = await api.get(`/pruebas-color/carpetas`, { params });
+      if (!data.success) throw new Error(data.error || 'Error al listar carpetas');
+      return data.data as PruebaColorCarpeta[];
+    } catch (err) {
+      throw extractApiError(err, 'Error al listar carpetas');
+    }
+  },
+
+  async actualizarEnlaceClienteCarpeta(carpetaId: number, enlace_cliente: string | null): Promise<{ id: number; enlace_cliente: string | null }> {
+    try {
+      const { data } = await api.patch(`/pruebas-color/carpetas/${carpetaId}/enlace-cliente`, { enlace_cliente });
+      if (!data.success) throw new Error(data.error || 'Error al actualizar enlace cliente');
+      return data.data;
+    } catch (err) {
+      throw extractApiError(err, 'Error al actualizar enlace cliente');
     }
   },
 
