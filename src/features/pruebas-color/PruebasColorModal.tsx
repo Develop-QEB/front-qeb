@@ -598,36 +598,15 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                     onClear={() => setScIds([])}
                     isDark={isDark}
                   />
-                  {circuitosSeleccionados.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {circuitosSeleccionados.map(c => {
-                        const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
-                        return (
-                          <span
-                            key={c.id}
-                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] border ${isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'}`}
-                            title={[c.articulo, c.formato, c.plaza || c.ciudad || c.estados, periodo].filter(Boolean).join(' · ')}
-                          >
-                            <span className="font-medium">#{c.id}</span>
-                            <span className="truncate max-w-[180px]">{c.articulo || 'Sin articulo'}</span>
-                            {periodo && (
-                              <span className={`text-[10px] opacity-80 ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-600'}`}>
-                                {periodo}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setScIds(prev => prev.filter(x => x !== c.id))}
-                              className={isDark ? 'hover:text-fuchsia-50' : 'hover:text-fuchsia-900'}
-                              title="Quitar"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <CircuitosSeleccionadosAgrupados
+                    caras={circuitosSeleccionados}
+                    onRemoveOne={(id) => setScIds(prev => prev.filter(x => x !== id))}
+                    onRemoveGroup={(ids) => {
+                      const toRemove = new Set(ids);
+                      setScIds(prev => prev.filter(x => !toRemove.has(x)));
+                    }}
+                    isDark={isDark}
+                  />
                 </div>
               )}
 
@@ -822,36 +801,15 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       onClear={() => setScIds([])}
                       isDark={isDark}
                     />
-                    {circuitosSeleccionados.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {circuitosSeleccionados.map(c => {
-                          const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
-                          return (
-                            <span
-                              key={c.id}
-                              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] border ${isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200'}`}
-                              title={[c.articulo, c.formato, c.plaza || c.ciudad || c.estados, periodo].filter(Boolean).join(' · ')}
-                            >
-                              <span className="font-medium">#{c.id}</span>
-                              <span className="truncate max-w-[180px]">{c.articulo || 'Sin articulo'}</span>
-                              {periodo && (
-                                <span className={`text-[10px] opacity-80 ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-600'}`}>
-                                  {periodo}
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setScIds(prev => prev.filter(x => x !== c.id))}
-                                className={isDark ? 'hover:text-fuchsia-50' : 'hover:text-fuchsia-900'}
-                                title="Quitar"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
+                    <CircuitosSeleccionadosAgrupados
+                      caras={circuitosSeleccionados}
+                      onRemoveOne={(id) => setScIds(prev => prev.filter(x => x !== id))}
+                      onRemoveGroup={(ids) => {
+                        const toRemove = new Set(ids);
+                        setScIds(prev => prev.filter(x => !toRemove.has(x)));
+                      }}
+                      isDark={isDark}
+                    />
                     {(() => {
                       // Jos 2026-10-23: avisa total de pruebas que se crearan
                       // (producto cartesiano circuitos x artes con contenido).
@@ -4065,6 +4023,136 @@ function RecepcionSubmodal({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ─── Chips de selección agrupados por "carpeta" (artículo único) ───────
+// Jos 2026-12-01: al seleccionar varios circuitos, el chip que se muestra
+// bajo el combobox NO es por circuito individual sino por ARTÍCULO único
+// (la "carpeta"/clasificación del flujo nuevo). Si un artículo tiene N
+// catorcenas seleccionadas, el chip las agrupa y expande como acordeón.
+// Si N=1 queda plano sin chevron. La X de la cabecera quita TODO el
+// grupo; la X dentro de cada catorcena quita solo ese circuito.
+function CircuitosSeleccionadosAgrupados({
+  caras,
+  onRemoveOne,
+  onRemoveGroup,
+  isDark,
+}: {
+  caras: SolicitudCara[];
+  onRemoveOne: (scId: number) => void;
+  onRemoveGroup: (scIds: number[]) => void;
+  isDark: boolean;
+}) {
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const grupos = useMemo(() => {
+    const map = new Map<string, SolicitudCara[]>();
+    for (const c of caras) {
+      const key = c.articulo || 'Sin articulo';
+      const arr = map.get(key) || [];
+      arr.push(c);
+      map.set(key, arr);
+    }
+    const arr = Array.from(map.entries()).map(([articulo, cs]) => {
+      const sorted = [...cs].sort((a, b) => (a.inicio_periodo || '').localeCompare(b.inicio_periodo || ''));
+      return { articulo, caras: sorted };
+    });
+    arr.sort((a, b) => a.articulo.localeCompare(b.articulo));
+    return arr;
+  }, [caras]);
+
+  if (grupos.length === 0) return null;
+
+  const toggle = (k: string) => setExpanded(prev => {
+    const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n;
+  });
+
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {grupos.map(g => {
+        const primero = g.caras[0];
+        const n = g.caras.length;
+        const isExpanded = expanded.has(g.articulo);
+        const formatoPlaza = [primero.formato, primero.plaza || primero.ciudad || primero.estados].filter(Boolean).join(' · ');
+        return (
+          <div
+            key={g.articulo}
+            className={`rounded-md border overflow-hidden ${isDark ? 'bg-fuchsia-500/10 border-fuchsia-500/40' : 'bg-fuchsia-50 border-fuchsia-200'}`}
+          >
+            <div className="flex items-center gap-1.5 px-2 py-1">
+              {n > 1 && (
+                <button
+                  type="button"
+                  onClick={() => toggle(g.articulo)}
+                  className={`p-0.5 rounded ${isDark ? 'text-fuchsia-200 hover:bg-fuchsia-500/20' : 'text-fuchsia-700 hover:bg-fuchsia-100'}`}
+                  title={isExpanded ? 'Colapsar' : 'Expandir catorcenas'}
+                  aria-label={isExpanded ? 'Colapsar' : 'Expandir'}
+                >
+                  <ChevronDown className={`h-3 w-3 transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
+                </button>
+              )}
+              <span className={`text-[11px] font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'}`}>
+                {g.articulo}
+              </span>
+              {formatoPlaza && (
+                <span className={`text-[10px] ${isDark ? 'text-fuchsia-300/80' : 'text-fuchsia-600'}`}>
+                  {formatoPlaza}
+                </span>
+              )}
+              {n > 1 ? (
+                <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-100' : 'bg-fuchsia-100 text-fuchsia-800'}`}>
+                  {n} catorcenas
+                </span>
+              ) : (
+                (() => {
+                  const periodo = formatPeriodo(primero.inicio_periodo, primero.fin_periodo);
+                  return periodo ? (
+                    <span className={`text-[10px] ${isDark ? 'text-fuchsia-200/80' : 'text-fuchsia-600'}`}>
+                      {periodo}
+                    </span>
+                  ) : null;
+                })()
+              )}
+              <button
+                type="button"
+                onClick={() => onRemoveGroup(g.caras.map(c => c.id))}
+                className={`ml-1 ${isDark ? 'text-fuchsia-200 hover:text-fuchsia-50' : 'text-fuchsia-700 hover:text-fuchsia-900'}`}
+                title={n > 1 ? `Quitar artículo (${n} circuitos)` : 'Quitar'}
+                aria-label="Quitar"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+            {n > 1 && isExpanded && (
+              <div className={`px-2 py-1 border-t ${isDark ? 'border-fuchsia-500/30 bg-fuchsia-500/5' : 'border-fuchsia-200 bg-fuchsia-50/50'}`}>
+                <div className="flex flex-col gap-0.5">
+                  {g.caras.map(c => {
+                    const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+                    return (
+                      <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
+                        <span className={`font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{c.id}</span>
+                        <span className={isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'}>
+                          {periodo || 'Sin catorcena'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveOne(c.id)}
+                          className={`ml-auto ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-600 hover:text-fuchsia-900'}`}
+                          title="Quitar esta catorcena"
+                          aria-label="Quitar catorcena"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
