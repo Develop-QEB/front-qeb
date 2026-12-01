@@ -460,6 +460,110 @@ export const pruebasColorService = {
     URL.revokeObjectURL(url);
   },
 
+  // Jos 2026-12-01 (Fase 7): descarga ZIP de los artes de UNA carpeta —
+  // por cada arte, baja el archivo tal cual. Usada desde los modales de
+  // Revisión/Corrección/Seguimiento/Impresión/Recepción cuando la tarea
+  // viene del modelo multi-carpeta. NO filtra por estatus (baja aprobados
+  // + pendientes + rechazados por igual, es un ZIP de referencia).
+  async descargarArtesDeCarpeta(
+    nombreCarpeta: string,
+    artes: Array<{ id?: number; archivo: string; nombre_arte: string | null; version?: number | null }>,
+  ): Promise<void> {
+    const zip = new JSZip();
+    const normalize = (s: string | null | undefined) => (s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    const extFromUrl = (url: string): string => {
+      try {
+        const path = url.split('?')[0];
+        const last = decodeURIComponent(path.split('/').pop() || '');
+        const m = last.match(/\.([a-z0-9]+)$/i);
+        return m ? m[1].toLowerCase() : 'bin';
+      } catch { return 'bin'; }
+    };
+    const items: Array<{ url: string; nameInZip: string }> = [];
+    const usados = new Set<string>();
+    for (const a of artes) {
+      const url = (a.archivo || '').trim();
+      if (!url || usados.has(url)) continue;
+      usados.add(url);
+      const base = normalize(a.nombre_arte || `arte-${a.id ?? items.length + 1}`);
+      const ver = a.version ? `_v${a.version}` : '';
+      items.push({ url, nameInZip: `${base}${ver}.${extFromUrl(url)}` });
+    }
+    if (items.length === 0) {
+      throw new Error('La carpeta no tiene artes para descargar');
+    }
+    await Promise.all(items.map(async item => {
+      try {
+        const res = await api.get('/uploads/proxy-image', { params: { url: item.url }, responseType: 'arraybuffer' });
+        zip.file(item.nameInZip, res.data as ArrayBuffer);
+      } catch {
+        zip.file(`${item.nameInZip}.ERROR.txt`, `No se pudo descargar: ${item.url}`);
+      }
+    }));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `carpeta_${normalize(nombreCarpeta) || 'articulo'}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
+
+  // Jos 2026-12-01 (Fase 7): descarga ZIP con TODAS las carpetas de una
+  // solicitud multi-carpeta. Dentro del ZIP, cada carpeta queda en su
+  // propia subcarpeta (nombre_articulo) con sus artes dentro. Usado desde
+  // el modal de atención de la Revisión cuando es multi-carpeta.
+  async descargarArtesDeTodasCarpetas(
+    carpetas: Array<{ nombre_articulo: string; pruebas: Array<{ id: number; archivo: string; nombre_arte: string | null; version: number }> }>,
+    nombreZip: string,
+  ): Promise<void> {
+    const zip = new JSZip();
+    const normalize = (s: string | null | undefined) => (s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+    const extFromUrl = (url: string): string => {
+      try {
+        const path = url.split('?')[0];
+        const last = decodeURIComponent(path.split('/').pop() || '');
+        const m = last.match(/\.([a-z0-9]+)$/i);
+        return m ? m[1].toLowerCase() : 'bin';
+      } catch { return 'bin'; }
+    };
+    const items: Array<{ url: string; path: string }> = [];
+    const usados = new Set<string>();
+    for (const c of carpetas) {
+      const sub = normalize(c.nombre_articulo) || 'sin-articulo';
+      for (const p of c.pruebas) {
+        const url = (p.archivo || '').trim();
+        if (!url || usados.has(url)) continue;
+        usados.add(url);
+        const base = normalize(p.nombre_arte || `arte-${p.id}`);
+        const ver = p.version ? `_v${p.version}` : '';
+        items.push({ url, path: `${sub}/${base}${ver}.${extFromUrl(url)}` });
+      }
+    }
+    if (items.length === 0) {
+      throw new Error('No hay artes en las carpetas para descargar');
+    }
+    await Promise.all(items.map(async item => {
+      try {
+        const res = await api.get('/uploads/proxy-image', { params: { url: item.url }, responseType: 'arraybuffer' });
+        zip.file(item.path, res.data as ArrayBuffer);
+      } catch {
+        zip.file(`${item.path}.ERROR.txt`, `No se pudo descargar: ${item.url}`);
+      }
+    }));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${normalize(nombreZip) || 'solicitud'}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
+
   // Jos 2026-11-30: ZIP masivo acotado a UNA tarea específica. Incluye
   // únicamente los artes que esa tarea maneja — si la tarea es batch
   // (contenido.pruebaColorIds tiene N) junta los archivos de las N pruebas;
