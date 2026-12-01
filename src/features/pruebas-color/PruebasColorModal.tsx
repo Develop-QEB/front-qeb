@@ -2618,9 +2618,41 @@ function AtenderTareaModal({
               interno aparece en los 4. */}
           {carpetaInfo && (
             <div className={`rounded-lg border p-3 space-y-1.5 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>Carpeta</span>
-                <span className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{carpetaInfo.nombre}</span>
+              <div className="flex items-center gap-2 flex-wrap justify-between">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>Carpeta</span>
+                  <span className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{carpetaInfo.nombre}</span>
+                </div>
+                {/* Jos 2026-12-01 (Fase 7): bajar ZIP con los artes que esta
+                    tarea gestiona de la carpeta. Para Seguimiento/Corrección
+                    usamos los artes del aviso respectivo; para Impresión/
+                    Recepción usamos solo el arte de la prueba principal. */}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const artes: Array<{ id?: number; archivo: string; nombre_arte: string | null; version?: number | null }> = [];
+                    if (avisoSeguimiento && avisoSeguimiento.artes.length > 0) {
+                      for (const a of avisoSeguimiento.artes) {
+                        if (a.arte) artes.push({ id: a.pruebaColorId ?? undefined, archivo: a.arte, nombre_arte: a.nombreArte, version: a.version });
+                      }
+                    } else if (avisoRechazo && avisoRechazo.artes.length > 0) {
+                      for (const a of avisoRechazo.artes) {
+                        if (a.arte) artes.push({ id: a.pruebaColorId ?? undefined, archivo: a.arte, nombre_arte: a.nombreArte, version: a.version });
+                      }
+                    } else if (prueba.archivo) {
+                      artes.push({ id: prueba.id, archivo: prueba.archivo, nombre_arte: prueba.nombre_arte, version: prueba.version });
+                    }
+                    try {
+                      await pruebasColorService.descargarArtesDeCarpeta(carpetaInfo.nombre, artes);
+                    } catch (e) {
+                      alert(e instanceof Error ? e.message : 'Error al descargar ZIP');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                  title="Descargar ZIP con los artes de la carpeta"
+                >
+                  <Download className="h-3 w-3" /> Descargar carpeta
+                </button>
               </div>
               <div className="grid grid-cols-1 gap-1 text-[11px]">
                 {mostrarEnlaceCliente && (
@@ -5259,8 +5291,31 @@ function AtenderRevisionBatchModal({
               los artes visibles y muestra enlace cliente/interno del grupo. */}
           {esMultiCarpeta && carpetas.length > 0 && (
             <div className="space-y-2">
-              <div className={`text-[11px] font-medium ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
-                Carpetas (artículos) en esta revisión:
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className={`text-[11px] font-medium ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
+                  Carpetas (artículos) en esta revisión:
+                </div>
+                {/* Jos 2026-12-01 (Fase 7): bajar TODAS las carpetas con sus artes en un solo ZIP, cada una en su subcarpeta. */}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await pruebasColorService.descargarArtesDeTodasCarpetas(
+                        carpetas.map(c => ({
+                          nombre_articulo: c.nombre_articulo,
+                          pruebas: c.pruebas.map(p => ({ id: p.id, archivo: p.archivo, nombre_arte: p.nombre_arte, version: p.version })),
+                        })),
+                        `revision_tarea_${tarea.id}`,
+                      );
+                    } catch (e) {
+                      setEnlaceError(e instanceof Error ? e.message : 'Error al descargar ZIP');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                  title="Descargar ZIP con TODAS las carpetas y sus artes (subcarpeta por artículo)"
+                >
+                  <Download className="h-3 w-3" /> Descargar todas
+                </button>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button
@@ -5296,8 +5351,28 @@ function AtenderRevisionBatchModal({
               {/* Enlace cliente + enlace interno de la carpeta activa */}
               {carpetaActiva && (
                 <div className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
-                  <div className={`text-[11px] font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>
-                    {carpetaActiva.nombre_articulo}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className={`text-[11px] font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>
+                      {carpetaActiva.nombre_articulo}
+                    </div>
+                    {/* Jos 2026-12-01 (Fase 7): bajar los artes de ESTA carpeta en ZIP. */}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await pruebasColorService.descargarArtesDeCarpeta(
+                            carpetaActiva.nombre_articulo,
+                            carpetaActiva.pruebas.map(p => ({ id: p.id, archivo: p.archivo, nombre_arte: p.nombre_arte, version: p.version })),
+                          );
+                        } catch (e) {
+                          setEnlaceError(e instanceof Error ? e.message : 'Error al descargar ZIP');
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                      title="Descargar ZIP con los artes de esta carpeta"
+                    >
+                      <Download className="h-3 w-3" /> Descargar carpeta
+                    </button>
                   </div>
                   <div className="grid grid-cols-1 gap-2">
                     <div>
