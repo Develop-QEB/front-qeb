@@ -4069,55 +4069,69 @@ function CircuitosSeleccionadosAgrupados({
   });
 
   return (
-    <div className="mt-2 flex flex-wrap gap-1.5">
+    <div className="mt-2 flex flex-wrap gap-1.5 w-full">
       {grupos.map(g => {
         const primero = g.caras[0];
         const n = g.caras.length;
         const isExpanded = expanded.has(g.articulo);
-        const formatoPlaza = [primero.formato, primero.plaza || primero.ciudad || primero.estados].filter(Boolean).join(' · ');
+        const plaza = primero.plaza || primero.ciudad || primero.estados || 'Sin plaza';
+        // Cuenta catorcenas UNICAS (por rango de fechas). Varios circuitos del
+        // mismo artículo pueden caer en la misma catorcena (ej. parabuses de
+        // la misma cat 16/2026): queremos distinguir "2 circuitos / 1
+        // catorcena" vs "2 catorcenas distintas".
+        const periodosUnicos = new Set<string>();
+        for (const c of g.caras) {
+          if (c.inicio_periodo && c.fin_periodo) {
+            periodosUnicos.add(`${c.inicio_periodo}|${c.fin_periodo}`);
+          }
+        }
+        const kCat = periodosUnicos.size;
+        // Label resumen:
+        //  - 1 circuito: solo periodo
+        //  - N circuitos, 1 catorcena: "N circuitos · {periodo}"
+        //  - N circuitos, K catorcenas (K<N): "N circ · K cat"
+        //  - N circuitos, K=N catorcenas: "N catorcenas"
+        const periodo = formatPeriodo(primero.inicio_periodo, primero.fin_periodo);
+        let resumen: string;
+        if (n === 1) resumen = periodo || '';
+        else if (kCat === 1) resumen = periodo ? `${n} circuitos · ${periodo}` : `${n} circuitos`;
+        else if (kCat === n) resumen = `${n} catorcenas`;
+        else resumen = `${n} circuitos · ${kCat} catorcenas`;
         return (
           <div
             key={g.articulo}
-            className={`rounded-md border overflow-hidden ${isDark ? 'bg-fuchsia-500/10 border-fuchsia-500/40' : 'bg-fuchsia-50 border-fuchsia-200'}`}
+            className={`rounded-md border overflow-hidden w-full ${isDark ? 'bg-fuchsia-500/10 border-fuchsia-500/40' : 'bg-fuchsia-50 border-fuchsia-200'}`}
           >
-            <div className="flex items-center gap-1.5 px-2 py-1">
+            <div className="flex items-center gap-1.5 px-2 py-1 min-w-0">
               {n > 1 && (
                 <button
                   type="button"
                   onClick={() => toggle(g.articulo)}
-                  className={`p-0.5 rounded ${isDark ? 'text-fuchsia-200 hover:bg-fuchsia-500/20' : 'text-fuchsia-700 hover:bg-fuchsia-100'}`}
+                  className={`shrink-0 p-0.5 rounded ${isDark ? 'text-fuchsia-200 hover:bg-fuchsia-500/20' : 'text-fuchsia-700 hover:bg-fuchsia-100'}`}
                   title={isExpanded ? 'Colapsar' : 'Expandir catorcenas'}
                   aria-label={isExpanded ? 'Colapsar' : 'Expandir'}
                 >
                   <ChevronDown className={`h-3 w-3 transition-transform ${isExpanded ? '' : '-rotate-90'}`} />
                 </button>
               )}
-              <span className={`text-[11px] font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'}`}>
+              <span className={`shrink-0 text-[11px] font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'}`}>
                 {g.articulo}
               </span>
-              {formatoPlaza && (
-                <span className={`text-[10px] ${isDark ? 'text-fuchsia-300/80' : 'text-fuchsia-600'}`}>
-                  {formatoPlaza}
+              <span
+                className={`text-[10px] truncate min-w-0 ${isDark ? 'text-fuchsia-300/80' : 'text-fuchsia-600'}`}
+                title={[primero.formato, plaza].filter(Boolean).join(' · ')}
+              >
+                {primero.formato ? `${primero.formato} · ` : ''}{plaza}
+              </span>
+              {resumen && (
+                <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-100' : 'bg-fuchsia-100 text-fuchsia-800'}`}>
+                  {resumen}
                 </span>
-              )}
-              {n > 1 ? (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-100' : 'bg-fuchsia-100 text-fuchsia-800'}`}>
-                  {n} catorcenas
-                </span>
-              ) : (
-                (() => {
-                  const periodo = formatPeriodo(primero.inicio_periodo, primero.fin_periodo);
-                  return periodo ? (
-                    <span className={`text-[10px] ${isDark ? 'text-fuchsia-200/80' : 'text-fuchsia-600'}`}>
-                      {periodo}
-                    </span>
-                  ) : null;
-                })()
               )}
               <button
                 type="button"
                 onClick={() => onRemoveGroup(g.caras.map(c => c.id))}
-                className={`ml-1 ${isDark ? 'text-fuchsia-200 hover:text-fuchsia-50' : 'text-fuchsia-700 hover:text-fuchsia-900'}`}
+                className={`shrink-0 ml-auto ${isDark ? 'text-fuchsia-200 hover:text-fuchsia-50' : 'text-fuchsia-700 hover:text-fuchsia-900'}`}
                 title={n > 1 ? `Quitar artículo (${n} circuitos)` : 'Quitar'}
                 aria-label="Quitar"
               >
@@ -4128,19 +4142,19 @@ function CircuitosSeleccionadosAgrupados({
               <div className={`px-2 py-1 border-t ${isDark ? 'border-fuchsia-500/30 bg-fuchsia-500/5' : 'border-fuchsia-200 bg-fuchsia-50/50'}`}>
                 <div className="flex flex-col gap-0.5">
                   {g.caras.map(c => {
-                    const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+                    const periodoC = formatPeriodo(c.inicio_periodo, c.fin_periodo);
                     return (
                       <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
                         <span className={`font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{c.id}</span>
                         <span className={isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'}>
-                          {periodo || 'Sin catorcena'}
+                          {periodoC || 'Sin catorcena'}
                         </span>
                         <button
                           type="button"
                           onClick={() => onRemoveOne(c.id)}
                           className={`ml-auto ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-600 hover:text-fuchsia-900'}`}
-                          title="Quitar esta catorcena"
-                          aria-label="Quitar catorcena"
+                          title="Quitar este circuito"
+                          aria-label="Quitar circuito"
                         >
                           <X className="h-2.5 w-2.5" />
                         </button>
