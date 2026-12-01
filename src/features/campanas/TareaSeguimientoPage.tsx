@@ -13940,6 +13940,12 @@ function CreateTaskModal({
     } else if (tipo === 'Cliente imprime') {
       // Cliente imprime crea directamente una tarea de Recepción (el cliente entrega los artes ya impresos)
       payload.tipo = 'Recepción';
+      // Jos 2026-11-30 (Asana #1219988146956092): el flujo se salta la
+      // Revisión, así que las reservas deben marcarse como arte APROBADO
+      // automáticamente para que salgan del tab "Sin revisar" y aparezcan
+      // en "Aprobado". El parent lo dispara con este flag después de crear
+      // la tarea.
+      (payload as any)._origenClienteImprime = true;
       payload.titulo = (titulo || '').toLowerCase().startsWith('recepción')
         ? titulo
         : `Recepción - ${titulo || identificador || 'Cliente imprime'}`;
@@ -18476,6 +18482,24 @@ export function TareaSeguimientoPage() {
       setCreateTaskError(null);
       queryClient.invalidateQueries({ queryKey: ['campana-tareas', campanaId] });
       queryClient.invalidateQueries({ queryKey: ['campana-inventario-arte', campanaId] });
+
+      // Jos 2026-11-30 (Asana #1219988146956092): Cliente Imprime brinca la
+      // Revisión → las reservas seleccionadas deben quedar como arte
+      // 'Aprobado' para que salgan del tab "Sin revisar" y se vean en el tab
+      // "Aprobado" junto con el flujo normal de recepción/instalación.
+      // Antes se quedaban ancladas en "Sin revisar" aunque la recepción
+      // avanzara y el testimonio final llegara a "Instalado".
+      if ((task as any)._origenClienteImprime) {
+        const reservaIdsNum = reservaIds.map(Number).filter(n => !isNaN(n));
+        if (reservaIdsNum.length > 0) {
+          try {
+            await campanasService.updateArteStatus(campanaId, reservaIdsNum, 'Aprobado');
+            queryClient.invalidateQueries({ queryKey: ['campana-inventario-arte', campanaId] });
+          } catch (e) {
+            console.error('[Cliente imprime] no se pudo marcar reservas como Aprobado:', e);
+          }
+        }
+      }
 
       // Si es Re-impresión, mover inventarios de vuelta a tab de impresiones
       if (task.tipo === 'Re-impresión') {
