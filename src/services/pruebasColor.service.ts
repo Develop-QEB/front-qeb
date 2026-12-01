@@ -54,6 +54,10 @@ export interface PruebaColor {
   // prueba. Pruebas creadas en el mismo batch comparten el id; el modal
   // colapsa las N en UNA sola card con N artes.
   tarea_revision_id: number | null;
+  // Jos 2026-12-01 (Fase 3): id de la carpeta/clasificación por articulo
+  // unico. Null para pruebas viejas (sin carpeta). El modal usa este campo
+  // para agrupar artes por carpeta cuando la tarea es multi-carpeta.
+  carpeta_id: number | null;
   created_by: number;
   created_by_nombre: string;
   created_at: string;
@@ -284,6 +288,16 @@ export const pruebasColorService = {
     }
   },
 
+  async listarCarpetasDeTarea(tareaId: number): Promise<PruebaColorCarpeta[]> {
+    try {
+      const { data } = await api.get(`/pruebas-color/carpetas/por-tarea/${tareaId}`);
+      if (!data.success) throw new Error(data.error || 'Error al listar carpetas de la tarea');
+      return data.data as PruebaColorCarpeta[];
+    } catch (err) {
+      throw extractApiError(err, 'Error al listar carpetas de la tarea');
+    }
+  },
+
   async actualizarEnlaceClienteCarpeta(carpetaId: number, enlace_cliente: string | null): Promise<{ id: number; enlace_cliente: string | null }> {
     try {
       const { data } = await api.patch(`/pruebas-color/carpetas/${carpetaId}/enlace-cliente`, { enlace_cliente });
@@ -291,6 +305,16 @@ export const pruebasColorService = {
       return data.data;
     } catch (err) {
       throw extractApiError(err, 'Error al actualizar enlace cliente');
+    }
+  },
+
+  async actualizarEnlaceInternoCarpeta(carpetaId: number, enlace_interno: string | null): Promise<{ id: number; enlace_interno: string | null }> {
+    try {
+      const { data } = await api.patch(`/pruebas-color/carpetas/${carpetaId}/enlace-interno`, { enlace_interno });
+      if (!data.success) throw new Error(data.error || 'Error al actualizar enlace interno');
+      return data.data;
+    } catch (err) {
+      throw extractApiError(err, 'Error al actualizar enlace interno');
     }
   },
 
