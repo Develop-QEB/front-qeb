@@ -4741,7 +4741,7 @@ function CircuitoCombobox({
 // resueltos (lo hace el back automáticamente al llegar al último).
 function AtenderRevisionBatchModal({
   tarea,
-  pruebas,
+  pruebas: pruebasAll,
   isLoadingPruebas,
   cara,
   isDark,
@@ -4770,6 +4770,73 @@ function AtenderRevisionBatchModal({
   const estatusBajo = (tarea.estatus || '').toLowerCase();
   const tareaCerrada = ['atendido', 'rechazado', 'finalizada', 'finalizado', 'cerrada', 'cerrado'].includes(estatusBajo);
   const puedeRevisarEfectivo = puedeRevisar && !tareaCerrada;
+
+  // Jos 2026-12-01 (Fase 4): si la tarea pertenece al modelo multi-carpeta
+  // (contenido.esMultiCarpeta o cualquier prueba con carpeta_id), traemos
+  // las carpetas para pintar tabs y filtrar artes por carpeta.
+  const esMultiCarpeta = useMemo(() => {
+    try {
+      if (tarea.contenido) {
+        const c = JSON.parse(tarea.contenido);
+        if (c && c.esMultiCarpeta) return true;
+      }
+    } catch { /* noop */ }
+    return pruebasAll.some(p => p.carpeta_id != null);
+  }, [tarea.contenido, pruebasAll]);
+
+  const carpetasQuery = useQuery({
+    queryKey: ['pruebas-color', 'carpetas', 'tarea', tarea.id],
+    queryFn: () => pruebasColorService.listarCarpetasDeTarea(tarea.id),
+    enabled: esMultiCarpeta,
+    staleTime: 10 * 1000,
+  });
+  const carpetas = carpetasQuery.data || [];
+
+  // Tab activo de carpeta. null = "Todas" (ve todos los artes planos).
+  const [activeCarpetaId, setActiveCarpetaId] = useState<number | null>(null);
+  // Filtro visible según la carpeta activa.
+  const pruebas = useMemo(() => {
+    if (!esMultiCarpeta || activeCarpetaId == null) return pruebasAll;
+    return pruebasAll.filter(p => p.carpeta_id === activeCarpetaId);
+  }, [pruebasAll, activeCarpetaId, esMultiCarpeta]);
+  const carpetaActiva = useMemo(
+    () => (activeCarpetaId == null ? null : carpetas.find(c => c.id === activeCarpetaId) || null),
+    [carpetas, activeCarpetaId],
+  );
+
+  // Jos 2026-12-01 (Fase 4): enlace interno editable in-line por carpeta.
+  // Diseño lo pone al revisar y al clickear Guardar se persiste.
+  const [enlaceInternoLocal, setEnlaceInternoLocal] = useState<Record<number, string>>({});
+  const [guardandoEnlace, setGuardandoEnlace] = useState<number | null>(null);
+  const [enlaceError, setEnlaceError] = useState<string | null>(null);
+  const enlaceInternoDe = (carpetaId: number): string => {
+    if (enlaceInternoLocal[carpetaId] != null) return enlaceInternoLocal[carpetaId];
+    const c = carpetas.find(x => x.id === carpetaId);
+    return c?.enlace_interno || '';
+  };
+  const guardarEnlaceInterno = async (carpetaId: number) => {
+    try {
+      setGuardandoEnlace(carpetaId);
+      setEnlaceError(null);
+      const valor = enlaceInternoLocal[carpetaId] ?? '';
+      const trimmed = valor.trim();
+      if (trimmed && !esUrlValido(trimmed)) {
+        setEnlaceError('El enlace interno no es un URL válido');
+        return;
+      }
+      await pruebasColorService.actualizarEnlaceInternoCarpeta(carpetaId, trimmed || null);
+      carpetasQuery.refetch();
+      setEnlaceInternoLocal(prev => {
+        const n = { ...prev };
+        delete n[carpetaId];
+        return n;
+      });
+    } catch (e) {
+      setEnlaceError(e instanceof Error ? e.message : 'Error al guardar enlace interno');
+    } finally {
+      setGuardandoEnlace(null);
+    }
+  };
   // Jos 2026-11-27: sub-formulario de "marcado preliminar". El usuario
   // marca cada arte como aprobado/rechazado (con su motivo/reemplazo) en el
   // state local — NO se escribe en BD hasta clickear Finalizar. Así el
@@ -5071,7 +5138,7 @@ function AtenderRevisionBatchModal({
               Esta tarea ya está <span className="font-semibold">{tarea.estatus}</span>. Modo solo lectura — las resoluciones de los artes ya fueron aplicadas en su momento; cualquier cambio posterior se maneja en la tarea nueva (Corrección o Seguimiento) que apareció al cerrarla.
             </div>
           )}
-          {cara && (
+          {cara && !esMultiCarpeta && (
             <div className={`rounded-lg border px-3 py-2 flex items-center gap-2 flex-wrap text-xs ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
               <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
                 #{cara.id}
@@ -5079,6 +5146,124 @@ function AtenderRevisionBatchModal({
               {cara.articulo && <span>{cara.articulo}</span>}
               {cara.formato && <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>· {cara.formato}</span>}
               {(cara.plaza || cara.ciudad) && <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>· {cara.plaza || cara.ciudad}</span>}
+            </div>
+          )}
+
+          {/* Jos 2026-12-01 (Fase 4): tabs/chips de carpeta cuando la tarea
+              agrupa artes de varios artículos. Click en una carpeta filtra
+              los artes visibles y muestra enlace cliente/interno del grupo. */}
+          {esMultiCarpeta && carpetas.length > 0 && (
+            <div className="space-y-2">
+              <div className={`text-[11px] font-medium ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
+                Carpetas (artículos) en esta revisión:
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setActiveCarpetaId(null)}
+                  className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+                    activeCarpetaId == null
+                      ? (isDark ? 'bg-fuchsia-500/20 border-fuchsia-500/60 text-fuchsia-100' : 'bg-fuchsia-100 border-fuchsia-400 text-fuchsia-900')
+                      : (isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50')
+                  }`}
+                >
+                  Todas ({pruebasAll.length})
+                </button>
+                {carpetas.map(c => {
+                  const n = pruebasAll.filter(p => p.carpeta_id === c.id).length;
+                  const active = activeCarpetaId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setActiveCarpetaId(c.id)}
+                      className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+                        active
+                          ? (isDark ? 'bg-fuchsia-500/20 border-fuchsia-500/60 text-fuchsia-100' : 'bg-fuchsia-100 border-fuchsia-400 text-fuchsia-900')
+                          : (isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50')
+                      }`}
+                    >
+                      {c.nombre_articulo} ({n})
+                    </button>
+                  );
+                })}
+              </div>
+              {/* Enlace cliente + enlace interno de la carpeta activa */}
+              {carpetaActiva && (
+                <div className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+                  <div className={`text-[11px] font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>
+                    {carpetaActiva.nombre_articulo}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    <div>
+                      <label className={`text-[10px] uppercase tracking-wide font-semibold ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                        Enlace cliente
+                      </label>
+                      {carpetaActiva.enlace_cliente ? (
+                        <a
+                          href={carpetaActiva.enlace_cliente}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`block text-xs truncate underline ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`}
+                          title={carpetaActiva.enlace_cliente}
+                        >
+                          {carpetaActiva.enlace_cliente}
+                        </a>
+                      ) : (
+                        <span className={`text-[11px] italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
+                          (sin enlace del cliente)
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <label className={`text-[10px] uppercase tracking-wide font-semibold ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                        Enlace interno (Diseño)
+                      </label>
+                      {puedeRevisarEfectivo ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="url"
+                            className={`flex-1 rounded border px-2 py-1 text-xs ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100 placeholder:text-zinc-500' : 'bg-white border-gray-300 text-gray-900 placeholder:text-gray-400'}`}
+                            value={enlaceInternoDe(carpetaActiva.id)}
+                            onChange={(e) => setEnlaceInternoLocal(prev => ({ ...prev, [carpetaActiva.id]: e.target.value }))}
+                            placeholder="Link que Diseño entrega a Impresión/Recepción"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => guardarEnlaceInterno(carpetaActiva.id)}
+                            disabled={guardandoEnlace === carpetaActiva.id || enlaceInternoLocal[carpetaActiva.id] == null}
+                            className={`text-[11px] font-medium px-2 py-1 rounded border ${isDark ? 'bg-fuchsia-500/20 border-fuchsia-500/50 text-fuchsia-100 hover:bg-fuchsia-500/30' : 'bg-fuchsia-50 border-fuchsia-300 text-fuchsia-800 hover:bg-fuchsia-100'} disabled:opacity-50`}
+                          >
+                            {guardandoEnlace === carpetaActiva.id ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Guardar'}
+                          </button>
+                        </div>
+                      ) : carpetaActiva.enlace_interno ? (
+                        <a
+                          href={carpetaActiva.enlace_interno}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`block text-xs truncate underline ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`}
+                          title={carpetaActiva.enlace_interno}
+                        >
+                          {carpetaActiva.enlace_interno}
+                        </a>
+                      ) : (
+                        <span className={`text-[11px] italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
+                          (sin enlace interno)
+                        </span>
+                      )}
+                      {enlaceError && (
+                        <div className={`text-[11px] mt-1 flex items-center gap-1 ${isDark ? 'text-red-300' : 'text-red-600'}`}>
+                          <AlertCircle className="h-3 w-3" /> {enlaceError}
+                        </div>
+                      )}
+                      <p className={`text-[10px] mt-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                        Es el único enlace que verán Impresión y Recepción. El del cliente no se propaga.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
