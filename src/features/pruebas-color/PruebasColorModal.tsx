@@ -3750,6 +3750,8 @@ function AtenderTareaModal({
             : undefined}
           cara={cara}
           tareaSeguimientoId={esSeguimiento ? tarea.id : null}
+          // Jos 2026-12-01 (Fase 6): propagar carpeta a Impresion si viene.
+          carpetaInfo={carpetaInfo ? { id: carpetaInfo.id, nombre: carpetaInfo.nombre, enlaceInterno: carpetaInfo.enlaceInterno } : null}
           isDark={isDark}
           onClose={() => setShowPedidoImpresion(false)}
           onCreated={() => { setShowPedidoImpresion(false); onClose(); }}
@@ -3831,6 +3833,7 @@ function PedidoImpresionSubmodal({
   pruebasBatch,
   cara,
   tareaSeguimientoId,
+  carpetaInfo,
   isDark,
   onClose,
   onCreated,
@@ -3846,6 +3849,11 @@ function PedidoImpresionSubmodal({
   // que el seguimiento se cierre automáticamente (Akary: "la de seguimiento
   // que se marque como atendida después de crear la tarea de impresión").
   tareaSeguimientoId: number | null;
+  // Jos 2026-12-01 (Fase 6): si la Seguimiento viene de una carpeta
+  // (multi-carpeta), propagamos la info a la tarea Impresión que creamos
+  // para que el modal de Impresion/Recepcion muestre el bloque de carpeta.
+  // El enlace cliente NO se propaga (queda atrás en el flujo de revisión).
+  carpetaInfo?: { id: number; nombre: string; enlaceInterno: string | null } | null;
   isDark: boolean;
   onClose: () => void;
   onCreated: () => void;
@@ -3898,7 +3906,18 @@ function PedidoImpresionSubmodal({
           // Jos 2026-11-12: guardar pruebaColorId en contenido para que
           // listarTareasAsociadas pueda regresar esta tarea en el drawer
           // "TAREAS DE LA PRUEBA" (el filtro del back matchea por contenido.pruebaColorId).
-          contenido: JSON.stringify({ pruebaColorId: p.id }),
+          // Jos 2026-12-01 (Fase 6): propagar datos de carpeta (si existe)
+          // para que la Impresión y la Recepción derivada muestren el
+          // bloque de carpeta con el enlace interno. El cliente NO se
+          // propaga — queda atrás en el flujo de revisión.
+          contenido: JSON.stringify({
+            pruebaColorId: p.id,
+            ...(carpetaInfo ? {
+              carpetaId: carpetaInfo.id,
+              carpetaNombre: carpetaInfo.nombre,
+              enlaceInterno: carpetaInfo.enlaceInterno,
+            } : {}),
+          }),
         });
       }
       // Jos 2026-11-12: la tarea Seguimiento ya cumplió su función (el
@@ -4098,6 +4117,21 @@ function RecepcionSubmodal({
       // (misma convención que usa TareaSeguimientoPage/CampanaDetailPage).
       const evidenciaObj: Record<string, unknown> = { tipo: 'recepcion_normal' };
       if (guiaPdfUrl) evidenciaObj.guia_pdf = guiaPdfUrl;
+      // Jos 2026-12-01 (Fase 6): si la Impresión viene de carpeta, propagar
+      // los datos a la Recepción para que el modal muestre el bloque de
+      // carpeta con el enlace interno. El enlace cliente queda atrás.
+      let carpetaCarry: { carpetaId?: number; carpetaNombre?: string; enlaceInterno?: string | null } = {};
+      try {
+        const cImp = tareaImpresion.contenido ? JSON.parse(tareaImpresion.contenido) : null;
+        if (cImp && cImp.carpetaId && cImp.carpetaNombre) {
+          carpetaCarry = {
+            carpetaId: cImp.carpetaId,
+            carpetaNombre: cImp.carpetaNombre,
+            enlaceInterno: cImp.enlaceInterno ?? null,
+          };
+        }
+      } catch { /* contenido no es JSON válido, continuar sin carpeta */ }
+
       await campanasService.createTarea(campaniaId, {
         titulo: tituloRecep,
         descripcion: descripcionRecep,
@@ -4105,7 +4139,7 @@ function RecepcionSubmodal({
         asignado: tareaImpresion.asignado || undefined,
         ids_reservas: circuitoId ? String(circuitoId) : undefined,
         evidencia: JSON.stringify(evidenciaObj),
-        contenido: JSON.stringify({ pruebaColorId: prueba.id }),
+        contenido: JSON.stringify({ pruebaColorId: prueba.id, ...carpetaCarry }),
         fecha_fin: fechaRecepcion || undefined,
         // Jos 2026-11-12: arrastrar el num_impresiones de la tarea Impresión
         // a la Recepción para que Operaciones vea cuántas debe recibir.
