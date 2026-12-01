@@ -20,6 +20,8 @@ import { propuestasService, SolicitudCara } from '../../services/propuestas.serv
 import { uploadsService } from '../../services/uploads.service';
 import { campanasService } from '../../services/campanas.service';
 import { notificacionesService } from '../../services/notificaciones.service';
+import { solicitudesService } from '../../services/solicitudes.service';
+import { Catorcena } from '../../types';
 import { formatDate } from '../../lib/utils';
 
 // Valida que un string sea un URL http(s) real. Rechaza basura como
@@ -181,6 +183,16 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     queryFn: () => propuestasService.getCaras(propuestaId),
     enabled: isOpen && !!propuestaId,
   });
+
+  // Jos 2026-12-01: catalogo de catorcenas para agrupar circuitos en el
+  // selector por "Cat N / año" (antes se agrupaba por rango de fechas).
+  const catorcenasQuery = useQuery({
+    queryKey: ['catorcenas-all'],
+    queryFn: () => solicitudesService.getCatorcenas(),
+    enabled: isOpen,
+    staleTime: 60 * 60 * 1000, // 1h: catalogo cambia poco
+  });
+  const catorcenas = catorcenasQuery.data?.data || [];
 
   // Pruebas de la propuesta. Fetch siempre que el modal este abierto para
   // que el usuario vea las pruebas existentes al reabrir sin tener que
@@ -571,9 +583,18 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                   </div>
                   <CircuitoCombobox
                     caras={carasQuery.data || []}
+                    catorcenas={catorcenas}
                     isLoading={carasQuery.isLoading}
                     selectedIds={scIds}
                     onToggle={(id) => setScIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
+                    onToggleBulk={(ids, selected) => {
+                      setScIds(prev => {
+                        const prevSet = new Set(prev);
+                        if (selected) ids.forEach(i => prevSet.add(i));
+                        else ids.forEach(i => prevSet.delete(i));
+                        return Array.from(prevSet);
+                      });
+                    }}
                     onClear={() => setScIds([])}
                     isDark={isDark}
                   />
@@ -786,9 +807,18 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                   <>
                     <CircuitoCombobox
                       caras={carasQuery.data || []}
+                      catorcenas={catorcenas}
                       isLoading={carasQuery.isLoading}
                       selectedIds={scIds}
                       onToggle={(id) => setScIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
+                      onToggleBulk={(ids, selected) => {
+                        setScIds(prev => {
+                          const prevSet = new Set(prev);
+                          if (selected) ids.forEach(i => prevSet.add(i));
+                          else ids.forEach(i => prevSet.delete(i));
+                          return Array.from(prevSet);
+                        });
+                      }}
                       onClear={() => setScIds([])}
                       isDark={isDark}
                     />
@@ -4040,25 +4070,41 @@ function RecepcionSubmodal({
 }
 
 // ─── Combobox de circuitos con búsqueda ─────────────────────────────────
-// Selector custom (no select nativo) con input de búsqueda. Filtra por ID,
-// artículo, formato, ciudad y estado. Cierra con click afuera o Escape.
+// Jos 2026-12-01: rediseñado. Antes era un listado plano con buscador. Ahora
+// agrupa por catorcena (desc por catorcena), permite filtrar por plaza y
+// formato con chips rápidos, y expone "Seleccionar todos" por grupo y global
+// — siempre respetando el filtro visible. Objetivo: dar al usuario una vista
+// jerárquica tipo "carpetas" (catorcena → circuitos) para escoger lotes
+// grandes de artículos sin ir uno por uno.
 function CircuitoCombobox({
   caras,
+  catorcenas,
   isLoading,
   selectedIds,
   onToggle,
+  onToggleBulk,
   onClear,
   isDark,
 }: {
   caras: SolicitudCara[];
+  catorcenas: Catorcena[];
   isLoading: boolean;
   selectedIds: number[];
   onToggle: (id: number) => void;
+  // Jos 2026-12-01: selección/deselección masiva. selected=true agrega los
+  // ids; selected=false los quita.
+  onToggleBulk: (ids: number[], selected: boolean) => void;
   onClear: () => void;
   isDark: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  // Filtros quick-select. Set vacío = sin filtro (muestra todo).
+  const [plazaFilter, setPlazaFilter] = useState<Set<string>>(new Set());
+  const [formatoFilter, setFormatoFilter] = useState<Set<string>>(new Set());
+  // Catorcenas colapsadas. Por defecto TODAS expandidas: el usuario puede
+  // colapsar manualmente si la lista crece. Clave: "<numero>-<anio>".
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({});
   const containerRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -4068,6 +4114,8 @@ function CircuitoCombobox({
   // Reposicionar el panel via getBoundingClientRect + position:fixed cada vez
   // que abre — asi nunca se corta por overflow del modal contenedor.
   // Feedback usuario 2026-09-25.
+  // Jos 2026-12-01: el panel creció con filtros y agrupación — reservar min
+  // 360px cuando hay espacio para que no quede apretado.
   const positionPanel = () => {
     if (!btnRef.current) return;
     const rect = btnRef.current.getBoundingClientRect();
@@ -4075,18 +4123,11 @@ function CircuitoCombobox({
     const vw = window.innerWidth;
     const spaceBelow = vh - rect.bottom - 8;
     const spaceAbove = rect.top - 8;
-    // Preferir abrir hacia abajo. Si abajo hay < 280px y arriba hay mas espacio,
-    // abrir hacia arriba.
-    const openUp = spaceBelow < 280 && spaceAbove > spaceBelow;
-    // Jos 2026-11-10: el Math.max(200, ...) hacia overflow en viewports chicos
-    // (celular landscape) porque forzaba 200px aunque solo hubiera 100px libres.
-    // Ahora el min(200, espacioDisponible) respeta el viewport real.
+    const openUp = spaceBelow < 360 && spaceAbove > spaceBelow;
     const available = openUp ? spaceAbove : spaceBelow;
-    const maxHeight = Math.min(Math.max(160, available), vh - 16);
-    // Clamp del width al viewport con 8px de margen a cada lado para que
-    // nunca se salga por derecha en mobile.
+    const maxHeight = Math.min(Math.max(220, available), vh - 16);
     const maxPanelWidth = vw - 16;
-    const panelWidth = Math.min(rect.width, maxPanelWidth);
+    const panelWidth = Math.min(Math.max(rect.width, 360), maxPanelWidth);
     const panelLeft = Math.min(rect.left, vw - panelWidth - 8);
     setPanelStyle({
       position: 'fixed',
@@ -4113,7 +4154,6 @@ function CircuitoCombobox({
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onResize, true);
-    // Auto-focus del input de búsqueda al abrir.
     setTimeout(() => inputRef.current?.focus(), 0);
     return () => {
       document.removeEventListener('mousedown', onDown);
@@ -4123,25 +4163,112 @@ function CircuitoCombobox({
     };
   }, [open]);
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedCount = selectedIds.length;
+
+  // Jos 2026-12-01: resolver numero de catorcena desde el catalogo. Si no
+  // viene o no coincide, cae al rango de fechas como fallback ("Sin cat").
+  const catorcenaDe = (c: SolicitudCara): { num: number | null; anio: number | null; label: string } => {
+    const ini = c.inicio_periodo;
+    if (!ini || !catorcenas.length) {
+      const fallback = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+      return { num: null, anio: null, label: fallback ? `Periodo ${fallback}` : 'Sin catorcena' };
+    }
+    const d = new Date(ini);
+    const match = catorcenas.find(ct => {
+      const start = new Date(ct.fecha_inicio);
+      const end = new Date(ct.fecha_fin);
+      return d >= start && d <= end;
+    });
+    if (!match) {
+      const fallback = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+      return { num: null, anio: null, label: fallback ? `Periodo ${fallback}` : 'Sin catorcena' };
+    }
+    return { num: match.numero_catorcena, anio: match.a_o, label: `Catorcena ${match.numero_catorcena} / ${match.a_o}` };
+  };
+
+  // Plazas/formatos únicos del universo completo — para los chips de filtro.
+  const plazasUnicas = useMemo(() => {
+    const s = new Set<string>();
+    for (const c of caras) {
+      const p = c.plaza || c.ciudad || c.estados;
+      if (p) s.add(p);
+    }
+    return Array.from(s).sort();
+  }, [caras]);
+  const formatosUnicos = useMemo(() => {
+    const s = new Set<string>();
+    for (const c of caras) { if (c.formato) s.add(c.formato); }
+    return Array.from(s).sort();
+  }, [caras]);
+
+  // Filtrado combinando query + plaza + formato.
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return caras;
     return caras.filter(c => {
-      const parts = [
-        String(c.id),
-        c.articulo || '',
-        c.formato || '',
-        c.plaza || '',
-        c.ciudad || '',
-        c.estados || '',
-        c.tipo || '',
-      ].join(' ').toLowerCase();
-      return parts.includes(q);
+      if (q) {
+        const parts = [
+          String(c.id), c.articulo || '', c.formato || '',
+          c.plaza || '', c.ciudad || '', c.estados || '', c.tipo || '',
+        ].join(' ').toLowerCase();
+        if (!parts.includes(q)) return false;
+      }
+      if (plazaFilter.size > 0) {
+        const p = c.plaza || c.ciudad || c.estados || '';
+        if (!plazaFilter.has(p)) return false;
+      }
+      if (formatoFilter.size > 0) {
+        if (!formatoFilter.has(c.formato || '')) return false;
+      }
+      return true;
     });
-  }, [caras, query]);
+  }, [caras, query, plazaFilter, formatoFilter]);
 
-  const selectedCount = selectedIds.length;
-  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  // Agrupar por catorcena, ordenar numero asc dentro del año, años asc.
+  // Dentro de cada grupo ordenar por formato > plaza > articulo.
+  const grupos = useMemo(() => {
+    type Grupo = { key: string; label: string; num: number | null; anio: number | null; caras: SolicitudCara[] };
+    const map = new Map<string, Grupo>();
+    for (const c of filtered) {
+      const info = catorcenaDe(c);
+      const key = info.num != null ? `${info.anio}-${String(info.num).padStart(2, '0')}` : `zz-${c.inicio_periodo || c.id}`;
+      let g = map.get(key);
+      if (!g) {
+        g = { key, label: info.label, num: info.num, anio: info.anio, caras: [] };
+        map.set(key, g);
+      }
+      g.caras.push(c);
+    }
+    const arr = Array.from(map.values());
+    arr.sort((a, b) => a.key.localeCompare(b.key));
+    for (const g of arr) {
+      g.caras.sort((a, b) => {
+        const f = (a.formato || '').localeCompare(b.formato || '');
+        if (f !== 0) return f;
+        const p = (a.plaza || a.ciudad || '').localeCompare(b.plaza || b.ciudad || '');
+        if (p !== 0) return p;
+        return (a.articulo || '').localeCompare(b.articulo || '');
+      });
+    }
+    return arr;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, catorcenas]);
+
+  const togglePlaza = (p: string) => setPlazaFilter(prev => {
+    const n = new Set(prev); if (n.has(p)) n.delete(p); else n.add(p); return n;
+  });
+  const toggleFormato = (f: string) => setFormatoFilter(prev => {
+    const n = new Set(prev); if (n.has(f)) n.delete(f); else n.add(f); return n;
+  });
+  const toggleGroup = (key: string) => setCollapsedGroups(prev => {
+    const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n;
+  });
+  const clearFilters = () => { setPlazaFilter(new Set()); setFormatoFilter(new Set()); setQuery(''); };
+
+  // IDs visibles (después de todos los filtros). Base para "Seleccionar todos".
+  const visibleIds = useMemo(() => filtered.map(c => c.id), [filtered]);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedSet.has(id));
+
   const labelFor = (c: SolicitudCara) =>
     `#${c.id} — ${c.articulo || 'Sin articulo'} · ${c.formato || 'Sin formato'} · ${c.plaza || c.ciudad || c.estados || 'Sin plaza'}`;
 
@@ -4149,21 +4276,26 @@ function CircuitoCombobox({
     isDark ? 'bg-zinc-800 border-zinc-700 text-white hover:bg-zinc-800/80'
            : 'bg-white border-gray-300 text-gray-900 hover:bg-gray-50'
   }`;
-  // Panel del dropdown: position:fixed calculado en positionPanel() para que
-  // NUNCA se corte por overflow del modal contenedor. z-[200] para ganarle
-  // a cualquier modal/overlay padre.
   const panelCls = `z-[200] rounded-lg border shadow-xl flex flex-col overflow-hidden ${
     isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-200'
   }`;
   const searchCls = `w-full bg-transparent outline-none text-sm ${
     isDark ? 'text-white placeholder:text-zinc-500' : 'text-gray-900 placeholder:text-gray-400'
   }`;
+  const chipCls = (active: boolean) =>
+    `inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border transition-colors whitespace-nowrap ${
+      active
+        ? (isDark ? 'bg-fuchsia-500/20 border-fuchsia-500/60 text-fuchsia-200' : 'bg-fuchsia-100 border-fuchsia-400 text-fuchsia-800')
+        : (isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50')
+    }`;
 
   const btnLabel = selectedCount === 0
-    ? (isLoading ? 'Cargando circuitos...' : 'Selecciona uno o varios circuitos...')
+    ? (isLoading ? 'Cargando circuitos...' : 'Selecciona uno o varios artículos...')
     : (selectedCount === 1
         ? labelFor(caras.find(c => c.id === selectedIds[0]) || caras[0])
-        : `${selectedCount} circuitos seleccionados`);
+        : `${selectedCount} artículos seleccionados`);
+
+  const filtrosActivos = plazaFilter.size + formatoFilter.size + (query.trim() ? 1 : 0);
 
   return (
     <div ref={containerRef} className="relative">
@@ -4179,8 +4311,8 @@ function CircuitoCombobox({
               onClick={(e) => { e.stopPropagation(); onClear(); setOpen(false); setQuery(''); }}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onClear(); setOpen(false); setQuery(''); } }}
               className={`p-0.5 rounded cursor-pointer ${isDark ? 'hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200' : 'hover:bg-gray-200 text-gray-500 hover:text-gray-700'}`}
-              title="Quitar todos los circuitos"
-              aria-label="Quitar todos los circuitos seleccionados"
+              title="Quitar todos los artículos"
+              aria-label="Quitar todos los artículos seleccionados"
             >
               <X className="h-3.5 w-3.5" />
             </span>
@@ -4191,22 +4323,79 @@ function CircuitoCombobox({
 
       {open && (
         <div ref={panelRef} className={panelCls} style={panelStyle}>
+          {/* Buscador */}
           <div className={`flex items-center gap-2 px-3 py-2 border-b flex-shrink-0 ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
             <Search className={`h-4 w-4 shrink-0 ${isDark ? 'text-zinc-500' : 'text-gray-400'}`} />
             <input
               ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="Buscar por #ID, articulo, formato, plaza..."
+              placeholder="Buscar por #ID, artículo, formato, plaza..."
               className={searchCls}
             />
-            {query && (
-              <button type="button" onClick={() => setQuery('')} className={isDark ? 'text-zinc-500 hover:text-zinc-300' : 'text-gray-400 hover:text-gray-600'} title="Limpiar">
-                <X className="h-3.5 w-3.5" />
+            {(query || filtrosActivos > 0) && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-700' : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'}`}
+                title="Limpiar búsqueda y filtros"
+              >
+                Limpiar
               </button>
             )}
           </div>
 
+          {/* Filtros rápidos: plaza + formato */}
+          {(plazasUnicas.length > 1 || formatosUnicos.length > 1) && (
+            <div className={`px-3 py-2 border-b flex flex-col gap-1.5 flex-shrink-0 ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
+              {plazasUnicas.length > 1 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={`text-[10px] font-medium ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Plaza:</span>
+                  {plazasUnicas.map(p => (
+                    <button key={p} type="button" onClick={() => togglePlaza(p)} className={chipCls(plazaFilter.has(p))}>
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {formatosUnicos.length > 1 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={`text-[10px] font-medium ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Formato:</span>
+                  {formatosUnicos.map(f => (
+                    <button key={f} type="button" onClick={() => toggleFormato(f)} className={chipCls(formatoFilter.has(f))}>
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* "Seleccionar todos (visibles)" */}
+          {!isLoading && visibleIds.length > 0 && (
+            <div className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 flex-shrink-0 ${isDark ? 'border-zinc-800 bg-zinc-900/60' : 'border-gray-200 bg-gray-50'}`}>
+              <button
+                type="button"
+                onClick={() => onToggleBulk(visibleIds, !allVisibleSelected)}
+                className={`flex items-center gap-1.5 text-[11px] font-medium ${isDark ? 'text-fuchsia-200 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`}
+                title={allVisibleSelected ? 'Deseleccionar todos los visibles' : 'Seleccionar todos los visibles'}
+              >
+                <span className={`w-3.5 h-3.5 shrink-0 rounded border flex items-center justify-center ${
+                  allVisibleSelected
+                    ? (isDark ? 'bg-fuchsia-600 border-fuchsia-600' : 'bg-fuchsia-600 border-fuchsia-600')
+                    : (isDark ? 'border-zinc-600' : 'border-gray-400')
+                }`}>
+                  {allVisibleSelected && <Check className="h-2.5 w-2.5 text-white" />}
+                </span>
+                {allVisibleSelected ? `Deseleccionar todos (${visibleIds.length})` : `Seleccionar todos (${visibleIds.length})`}
+              </button>
+              <span className={`text-[10px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                {filtered.length} de {caras.length}
+              </span>
+            </div>
+          )}
+
+          {/* Listado agrupado por catorcena */}
           <div className="flex-1 min-h-0 overflow-y-auto py-1">
             {isLoading && (
               <div className={`px-3 py-4 text-xs text-center flex items-center justify-center gap-2 ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
@@ -4215,51 +4404,103 @@ function CircuitoCombobox({
             )}
             {!isLoading && filtered.length === 0 && (
               <div className={`px-3 py-4 text-xs text-center ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
-                {caras.length === 0 ? 'La propuesta no tiene circuitos.' : 'Sin coincidencias.'}
+                {caras.length === 0 ? 'La propuesta no tiene circuitos.' : 'Sin coincidencias con los filtros.'}
               </div>
             )}
-            {filtered.map(c => {
-              const isSel = selectedSet.has(c.id);
-              const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+            {grupos.map(g => {
+              const collapsed = collapsedGroups.has(g.key);
+              const groupIds = g.caras.map(c => c.id);
+              const groupSelectedCount = groupIds.filter(id => selectedSet.has(id)).length;
+              const groupAllSelected = groupSelectedCount === groupIds.length;
               return (
-                <button
-                  type="button"
-                  key={c.id}
-                  onClick={() => { onToggle(c.id); /* no cerramos para permitir multi */ }}
-                  className={`w-full text-left px-3 py-2 text-xs flex items-start gap-2 transition-colors ${
-                    isSel
-                      ? (isDark ? 'bg-fuchsia-500/15 text-fuchsia-200' : 'bg-fuchsia-50 text-fuchsia-900')
-                      : (isDark ? 'text-zinc-200 hover:bg-zinc-800' : 'text-gray-800 hover:bg-gray-50')
-                  }`}
-                >
-                  <span className={`w-4 h-4 shrink-0 mt-0.5 rounded border flex items-center justify-center ${
-                    isSel
-                      ? (isDark ? 'bg-fuchsia-600 border-fuchsia-600' : 'bg-fuchsia-600 border-fuchsia-600')
-                      : (isDark ? 'border-zinc-600' : 'border-gray-300')
-                  }`}>
-                    {isSel && <Check className="h-3 w-3 text-white" />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="truncate block">
-                      <span className={`font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{c.id}</span>
-                      {' — '}
-                      <span>{c.articulo || 'Sin articulo'}</span>
-                      <span className={isDark ? 'text-zinc-500' : 'text-gray-500'}> · {c.formato || 'Sin formato'} · {c.plaza || c.ciudad || c.estados || 'Sin plaza'}</span>
-                    </span>
-                    {/* Jos 2026-10-23: catorcena visible por circuito. */}
-                    {periodo && (
-                      <span className={`block mt-0.5 text-[10px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                        Catorcena: {periodo}
+                <div key={g.key} className={`mb-1 ${isDark ? 'border-b border-zinc-800/60 last:border-b-0' : 'border-b border-gray-100 last:border-b-0'}`}>
+                  <div className={`flex items-center gap-2 px-2 py-1.5 ${isDark ? 'bg-zinc-800/60' : 'bg-gray-50'}`}>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(g.key)}
+                      className={`shrink-0 p-0.5 rounded ${isDark ? 'text-zinc-400 hover:bg-zinc-700' : 'text-gray-500 hover:bg-gray-200'}`}
+                      aria-label={collapsed ? 'Expandir grupo' : 'Colapsar grupo'}
+                    >
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleBulk(groupIds, !groupAllSelected)}
+                      className={`flex items-center gap-1.5 flex-1 min-w-0 text-left ${isDark ? 'text-zinc-200' : 'text-gray-800'}`}
+                      title={groupAllSelected ? 'Deseleccionar grupo' : 'Seleccionar grupo'}
+                    >
+                      <span className={`w-3.5 h-3.5 shrink-0 rounded border flex items-center justify-center ${
+                        groupAllSelected
+                          ? (isDark ? 'bg-fuchsia-600 border-fuchsia-600' : 'bg-fuchsia-600 border-fuchsia-600')
+                          : groupSelectedCount > 0
+                            ? (isDark ? 'bg-fuchsia-600/40 border-fuchsia-600' : 'bg-fuchsia-200 border-fuchsia-500')
+                            : (isDark ? 'border-zinc-600' : 'border-gray-400')
+                      }`}>
+                        {groupAllSelected && <Check className="h-2.5 w-2.5 text-white" />}
+                        {!groupAllSelected && groupSelectedCount > 0 && (
+                          <span className={`block h-1.5 w-1.5 rounded-sm ${isDark ? 'bg-fuchsia-300' : 'bg-fuchsia-700'}`} />
+                        )}
                       </span>
-                    )}
-                  </span>
-                </button>
+                      <span className={`text-[11px] font-semibold truncate ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                        {g.label}
+                      </span>
+                      <span className={`ml-auto shrink-0 text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-zinc-700 text-zinc-300' : 'bg-gray-200 text-gray-600'}`}>
+                        {groupSelectedCount}/{groupIds.length}
+                      </span>
+                    </button>
+                  </div>
+                  {!collapsed && g.caras.map(c => {
+                    const isSel = selectedSet.has(c.id);
+                    const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+                    return (
+                      <button
+                        type="button"
+                        key={c.id}
+                        onClick={() => onToggle(c.id)}
+                        className={`w-full text-left px-3 py-1.5 text-xs flex items-start gap-2 transition-colors ${
+                          isSel
+                            ? (isDark ? 'bg-fuchsia-500/15 text-fuchsia-200' : 'bg-fuchsia-50 text-fuchsia-900')
+                            : (isDark ? 'text-zinc-200 hover:bg-zinc-800' : 'text-gray-800 hover:bg-gray-50')
+                        }`}
+                      >
+                        <span className={`w-4 h-4 shrink-0 mt-0.5 rounded border flex items-center justify-center ${
+                          isSel
+                            ? (isDark ? 'bg-fuchsia-600 border-fuchsia-600' : 'bg-fuchsia-600 border-fuchsia-600')
+                            : (isDark ? 'border-zinc-600' : 'border-gray-300')
+                        }`}>
+                          {isSel && <Check className="h-3 w-3 text-white" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="truncate block">
+                            <span className={`font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{c.id}</span>
+                            {' — '}
+                            <span>{c.articulo || 'Sin articulo'}</span>
+                          </span>
+                          <span className={`block mt-0.5 text-[10px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                            {c.formato || 'Sin formato'} · {c.plaza || c.ciudad || c.estados || 'Sin plaza'}
+                            {periodo && ` · ${periodo}`}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </div>
 
-          <div className={`px-3 py-1.5 text-[10px] border-t ${isDark ? 'border-zinc-800 text-zinc-500' : 'border-gray-200 text-gray-400'}`}>
-            {filtered.length} de {caras.length} circuito(s)
+          {/* Footer con contador */}
+          <div className={`px-3 py-1.5 text-[10px] border-t flex items-center justify-between ${isDark ? 'border-zinc-800 text-zinc-500' : 'border-gray-200 text-gray-400'}`}>
+            <span>{selectedCount} seleccionado(s) · {filtered.length}/{caras.length} visibles</span>
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => { onClear(); setQuery(''); }}
+                className={isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-gray-500 hover:text-gray-700'}
+              >
+                Quitar selección
+              </button>
+            )}
           </div>
         </div>
       )}
