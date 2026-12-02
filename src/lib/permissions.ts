@@ -3061,3 +3061,22 @@ export function esUsuarioUDCExtra(nombre?: string | null): boolean {
   const n = normNombreUDC(nombre);
   return !!n && USUARIOS_UDC_EXTRA.some(u => normNombreUDC(u) === n);
 }
+
+// Usuarios con acceso a BLOQUEAR CIRCUITO por EXCEPCIÓN (además de Tráfico/Admin),
+// por nombre. Pedido de Jos (2026-11): habilitar a personas puntuales sin cambiarles
+// el rol. Match por TOKENS: cada palabra del nombre listado debe estar en el nombre
+// del usuario (tolerante a apellidos extra / acentos / mayúsculas). Mantener en sync
+// con back/src/utils/permissions.ts (USUARIOS_BLOQUEO_EXTRA).
+export const USUARIOS_BLOQUEO_EXTRA: string[] = [
+  'Rodrigo Margain',
+  'Ricardo Carvajal',
+  'Angel Romo',
+];
+export function esUsuarioBloqueoExtra(nombre?: string | null): boolean {
+  const toks = new Set(normNombreUDC(nombre).split(' ').filter(Boolean));
+  if (toks.size === 0) return false;
+  return USUARIOS_BLOQUEO_EXTRA.some(u => {
+    const want = normNombreUDC(u).split(' ').filter(Boolean);
+    return want.length > 0 && want.every(w => toks.has(w));
+  });
+}
