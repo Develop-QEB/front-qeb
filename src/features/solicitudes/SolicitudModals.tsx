@@ -5,7 +5,7 @@ import {
   X, Eye, Edit2, PlayCircle, MessageSquare, Download, FileText,
   Calendar, User, Building2, Package, DollarSign, MapPin, Hash,
   Clock, Send, AlertTriangle, CheckCircle2, XCircle, Loader2,
-  ChevronDown, ChevronRight, Layers, Tag, TrendingUp, BarChart3, Users
+  ChevronDown, ChevronRight, Layers, Tag, TrendingUp, BarChart3, Users, Monitor
 } from 'lucide-react';
 import { solicitudesService, SolicitudFullDetails, Comentario, SolicitudCara, UserOption } from '../../services/solicitudes.service';
 import { useSocketEquipos, useSocketSolicitud } from '../../hooks/useSocket';
@@ -1319,6 +1319,45 @@ export function ViewSolicitudModal({ isOpen, onClose, solicitudId, onEdit, onAte
                                           </tbody>
                                         </table>
                                       </div>
+                                      {(() => {
+                                        // UDC: pantallas del aeropuerto que representa el artículo, con su
+                                        // ficha técnica. Solo para artículos UDC con pantallas definidas.
+                                        const pantallaNums = articuloUDCPantallas(articuloGroup.articulo);
+                                        if (!pantallaNums || pantallaNums.length === 0) return null;
+                                        return (
+                                          <div className={`mt-3 rounded-xl border p-3 ${isDark ? 'border-cyan-500/20 bg-cyan-900/10' : 'border-cyan-200 bg-cyan-50/50'}`}>
+                                            <div className={`flex items-center gap-1.5 mb-2 text-xs font-semibold ${isDark ? 'text-cyan-300' : 'text-cyan-700'}`}>
+                                              <Monitor className="h-3.5 w-3.5" />
+                                              Pantallas del aeropuerto · {pantallaNums.length}
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                              {pantallaNums.map((num) => {
+                                                const f = udcFichaDe(num);
+                                                const nombre = f?.nombre || `DIGITAL ${num}`;
+                                                const img = udcFichaImg(num);
+                                                return (
+                                                  <div key={num} className={`flex gap-2 rounded-lg border p-2 ${isDark ? 'border-zinc-700/50 bg-zinc-900/40' : 'border-gray-200 bg-white'}`}>
+                                                    {img ? (
+                                                      <img src={img} alt={nombre} loading="lazy" className="h-12 w-16 rounded object-cover shrink-0 border border-black/10" />
+                                                    ) : (
+                                                      <div className={`h-12 w-16 rounded shrink-0 flex items-center justify-center ${isDark ? 'bg-zinc-800 text-zinc-600' : 'bg-gray-100 text-gray-400'}`}>
+                                                        <Monitor className="h-4 w-4" />
+                                                      </div>
+                                                    )}
+                                                    <div className="min-w-0">
+                                                      <p className={`text-xs font-semibold truncate ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>{nombre}</p>
+                                                      {f?.zona && <p className={`text-[10px] truncate ${isDark ? 'text-cyan-400' : 'text-cyan-600'}`}>{f.zona}</p>}
+                                                      <p className={`text-[10px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                                                        {[f?.medida, f ? `${f.duracion} seg` : ''].filter(Boolean).join(' · ')}
+                                                      </p>
+                                                    </div>
+                                                  </div>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   )}
                                 </div>
