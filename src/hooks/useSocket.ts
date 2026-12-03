@@ -6,7 +6,11 @@ import { useConflictoAlertaStore } from '../store/conflictoAlertaStore';
 import { useAuthStore } from '../store/authStore';
 import type { PreferenciasNotif } from '../services/notificaciones.service';
 
-const SOCKET_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:3000';
+// Quitar solo el "/api" FINAL de la URL del back. Con .replace('/api', '') se
+// reemplazaba la primera coincidencia y se rompía cualquier host que empiece
+// con "api": https://api-stage.qeb.mx/api quedaba "https:/-stage.qeb.mx/api" y
+// el socket intentaba conectar a wss://https/socket.io (stage, 2026-12-03).
+const SOCKET_URL = import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || 'http://localhost:3000';
 
 // Eventos que el servidor puede emitir
 export const SOCKET_EVENTS = {
