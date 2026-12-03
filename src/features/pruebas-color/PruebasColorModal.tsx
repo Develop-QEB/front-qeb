@@ -15,6 +15,7 @@ import {
   AccionResolverTarea,
   TareaAsociadaPruebaColor,
   TipoPrueba,
+  PruebaColorCarpeta,
 } from '../../services/pruebasColor.service';
 import { propuestasService, SolicitudCara } from '../../services/propuestas.service';
 import { uploadsService } from '../../services/uploads.service';
@@ -86,6 +87,72 @@ function formatPeriodo(inicio?: string | null, fin?: string | null): string | nu
   return `${dia(ini)} ${mes(ini)} - ${dia(f)} ${mes(f)}`;
 }
 
+// Akary 2026-12-03: etiqueta corta de la catorcena de un circuito
+// ("Cat 14 / 2026"): la catorcena del catálogo donde cae inicio_periodo, como
+// en el selector de circuitos. Si el periodo abarca varias: "Cat 14 - 16 /
+// 2026". Devuelve null si no hay catálogo o la fecha no cae en ninguna; quien
+// llama cae entonces al rango de fechas.
+function etiquetaCatorcena(
+  inicio: string | null | undefined,
+  fin: string | null | undefined,
+  catorcenas: Catorcena[],
+): string | null {
+  // Se compara solo la fecha ('YYYY-MM-DD'), sin hora ni zona horaria, igual
+  // que formatPeriodo: así da lo mismo si llega '2026-07-07' o un ISO completo.
+  const soloFecha = (s: string | null | undefined): string | null => {
+    const m = s ? s.match(/^\d{4}-\d{2}-\d{2}/) : null;
+    return m ? m[0] : null;
+  };
+  const buscar = (fecha: string | null): Catorcena | null => {
+    if (!fecha) return null;
+    return catorcenas.find(ct => {
+      const desde = soloFecha(ct.fecha_inicio);
+      const hasta = soloFecha(ct.fecha_fin);
+      return !!desde && !!hasta && fecha >= desde && fecha <= hasta;
+    }) || null;
+  };
+  const ini = buscar(soloFecha(inicio));
+  if (!ini) return null;
+  const f = buscar(soloFecha(fin));
+  if (!f || (f.numero_catorcena === ini.numero_catorcena && f.a_o === ini.a_o)) {
+    return `Cat ${ini.numero_catorcena} / ${ini.a_o}`;
+  }
+  return f.a_o === ini.a_o
+    ? `Cat ${ini.numero_catorcena} - ${f.numero_catorcena} / ${ini.a_o}`
+    : `Cat ${ini.numero_catorcena} / ${ini.a_o} - Cat ${f.numero_catorcena} / ${f.a_o}`;
+}
+
+// Akary 2026-12-03: clave del acordeón al que pertenece una prueba en la
+// pestaña "Tareas".
+//   - Modelo de carpetas (carpeta_id != null): UNA solicitud = UN acordeón.
+//     Todas las pruebas de la solicitud comparten tarea_revision_id (la tarea
+//     de Revisión multi-carpeta); el back lo fija al crear y lo conserva al
+//     reenviar, y es la misma llave con la que arma las "hermanas" en
+//     listarTareasAsociadas. Si la tarea no se pudo crear, cae a la carpeta.
+//   - Pruebas legacy (sin carpeta): un acordeón por circuito, como siempre.
+// Depende solo de la prueba (no de datos que cargan después) para que la clave
+// no cambie entre renders y no se pierda qué acordeón estaba abierto.
+function claveGrupoPrueba(p: PruebaColor): string {
+  if (p.carpeta_id != null) {
+    return p.tarea_revision_id != null ? `sol-t${p.tarea_revision_id}` : `sol-c${p.carpeta_id}`;
+  }
+  return `sc-${p.sc_id}`;
+}
+
+// Una carpeta (artículo único) dentro de una solicitud, con sus artes.
+interface SeccionCarpeta {
+  carpetaId: number;
+  nombreArticulo: string;
+  // TODOS los circuitos de la carpeta. La prueba solo guarda el primero
+  // (sc_id "representativo"); la relación completa vive en la tabla M:N.
+  scIds: number[];
+  pruebas: PruebaColor[];
+}
+
+type GrupoTareas =
+  | { tipo: 'circuito'; key: string; scId: number; cara: SolicitudCara | null; pruebas: PruebaColor[] }
+  | { tipo: 'solicitud'; key: string; secciones: SeccionCarpeta[]; pruebas: PruebaColor[] };
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
@@ -155,13 +222,16 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
   // (RA vincula a biblioteca, PC no).
   const [activeFlujo, setActiveFlujo] = useState<TipoPrueba>('prueba_color');
 
-  // Acordeon de grupos por circuito. Jos 2026-10-12: por defecto TODOS
-  // minimizados; el usuario expande solo el circuito que le interesa.
-  const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
-  const toggleGroup = (scId: number) => {
+  // Acordeon de grupos. Jos 2026-10-12: por defecto TODOS minimizados; el
+  // usuario expande solo el que le interesa.
+  // Akary 2026-12-03: la clave ya no es el circuito sino claveGrupoPrueba()
+  // ('sc-<circuito>' para pruebas legacy, 'sol-…' para una solicitud del
+  // modelo de carpetas).
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const toggleGroup = (clave: string) => {
     setExpandedGroups(prev => {
       const next = new Set(prev);
-      if (next.has(scId)) next.delete(scId); else next.add(scId);
+      if (next.has(clave)) next.delete(clave); else next.add(clave);
       return next;
     });
   };
@@ -180,8 +250,10 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
       // pestana superior si lo necesita.
       setActiveFlujo('prueba_color');
       // Si abrimos directo en 'nueva' con circuito preseleccionado,
-      // tambien expandimos ese grupo del acordeon.
-      setExpandedGroups(initialScId ? new Set([initialScId]) : new Set());
+      // tambien expandimos ese grupo del acordeon. Las solicitudes del modelo
+      // de carpetas que incluyen ese circuito se expanden más abajo, cuando
+      // ya cargaron las pruebas.
+      setExpandedGroups(new Set(initialScId ? [`sc-${initialScId}`] : []));
     }
   }, [isOpen, initialScId, initialTab]);
 
@@ -212,6 +284,24 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     enabled: isOpen && !!propuestaId,
   });
 
+  // Akary 2026-12-03: carpetas de la propuesta. El listado solo trae el
+  // circuito "representativo" de cada prueba; de aquí salen el nombre del
+  // artículo y TODOS los circuitos de cada carpeta para pintar la solicitud
+  // completa. No se usa para decidir a qué acordeón va una prueba (eso sale
+  // de la propia prueba), así que si falla solo se pierde ese detalle. La
+  // clave empieza con 'pruebas-color' para que el refresco en vivo
+  // (useSocketPruebasColor) también la invalide.
+  const carpetasQuery = useQuery({
+    queryKey: ['pruebas-color', 'carpetas', 'propuesta', propuestaId],
+    queryFn: () => pruebasColorService.listarCarpetas({ propuesta_id: propuestaId }),
+    enabled: isOpen && !!propuestaId,
+  });
+  const carpetasPorId = useMemo(() => {
+    const m = new Map<number, PruebaColorCarpeta>();
+    for (const c of carpetasQuery.data || []) m.set(c.id, c);
+    return m;
+  }, [carpetasQuery.data]);
+
   // Jos 2026-11-27: real-time del modal — cuando otro usuario aprueba/
   // rechaza/reenvía una prueba del mismo circuito, la lista + tareas de
   // este modal se refrescan en vivo (antes había que recargar la página).
@@ -237,11 +327,8 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     }
     if (lastExpandedForTareaIdRef.current === initialTareaId) return;
     if (pruebasAll.length === 0) return;
-    const scIdsPresentes = new Set<number>(pruebasAll.map(p => p.sc_id).filter((x): x is number => Number.isFinite(x)));
-    if (scIdsPresentes.size > 0) {
-      setExpandedGroups(scIdsPresentes);
-      lastExpandedForTareaIdRef.current = initialTareaId;
-    }
+    setExpandedGroups(new Set(pruebasAll.map(claveGrupoPrueba)));
+    lastExpandedForTareaIdRef.current = initialTareaId;
   }, [isOpen, initialTareaId, pruebasAll]);
 
 
@@ -277,13 +364,11 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     (async () => {
       try {
         const tarea = await notificacionesService.getById(initialTareaId);
-        let pid: number | undefined;
-        try {
-          const c = tarea.contenido ? (typeof tarea.contenido === 'string' ? JSON.parse(tarea.contenido) : tarea.contenido) : null;
-          pid = c?.pruebaColorId;
-        } catch {}
-        if (!pid) return;
-        const prueba = pruebasAll.find(p => p.id === pid);
+        // Akary 2026-12-03: las tareas agrupadas (lotes y Seguimiento/Corrección
+        // por carpeta) solo traen pruebaColorIds. Antes se leía únicamente
+        // pruebaColorId y con esas tareas el modal se quedaba en 'Prueba de color'.
+        const ids = idsPruebaDeContenido(tarea.contenido);
+        const prueba = pruebasAll.find(p => ids.includes(p.id));
         if (!prueba) return;
         const flujo = (prueba.tipo || 'prueba_color') as TipoPrueba;
         setActiveFlujo(flujo);
@@ -309,11 +394,6 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     () => pruebasAll.filter(p => (p.tipo || 'prueba_color') === activeFlujo),
     [pruebasAll, activeFlujo],
   );
-  const pruebas = useMemo(() => {
-    if (scIds.length === 0) return pruebasDelFlujo; // sin filtro muestra todas
-    const setScs = new Set(scIds);
-    return pruebasDelFlujo.filter(p => setScs.has(p.sc_id));
-  }, [pruebasDelFlujo, scIds]);
 
   // Jos 2026-11-24: crear multiples pruebas en UN solo batch — el back
   // agrupa todos los artes de un mismo circuito en UNA sola tarea de
@@ -331,6 +411,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
       setNotas('');
       setScIds(initialScId ? [initialScId] : []);
       queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'propuesta', propuestaId] });
+      queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'carpetas', 'propuesta', propuestaId] });
     },
     onError: (e: Error) => setError(e.message),
   });
@@ -348,6 +429,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     mutationFn: pruebasColorService.eliminar,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'propuesta', propuestaId] });
+      queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'carpetas', 'propuesta', propuestaId] });
     },
     onError: (e: Error) => alert(e.message),
   });
@@ -395,52 +477,144 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carpetasAgrupadasKey]);
 
-  // Agrupacion de pruebas por circuito para el tab "Pruebas". Mantiene el
-  // orden de circuitos de la propuesta y pone al final cualquier prueba
-  // con sc_id no encontrado en caras.
+  // Agrupacion de pruebas para el tab "Tareas" (solo el flujo activo).
   //
-  // Jos 2026-10-12: dentro de cada grupo las pruebas van ordenadas de
+  // Akary 2026-12-03: antes era siempre un acordeón por circuito. Con el
+  // modelo de carpetas (Fase 3) una solicitud crea N carpetas + UNA tarea de
+  // Revisión, y cada prueba guarda solo el primer circuito de su artículo, así
+  // que una sola solicitud salía partida en N acordeones con la misma tarea
+  // repetida. Ahora:
+  //   - Solicitud del modelo de carpetas -> UN acordeón, con una sección por
+  //     artículo (carpeta).
+  //   - Pruebas legacy (sin carpeta)     -> un acordeón por circuito, igual
+  //     que antes.
+  //
+  // Jos 2026-10-12: dentro de cada grupo legacy las pruebas van ordenadas de
   // MAS RECIENTE a MAS VIEJA. Pendientes/revisión suelen ser las ultimas
   // creadas, por eso quedaban abajo en el orden natural del back.
-  const pruebasPorCircuito = useMemo(() => {
+  const gruposTareas = useMemo<GrupoTareas[]>(() => {
     const caras = carasQuery.data || [];
-    const porId = new Map<number, { cara: SolicitudCara | null; pruebas: PruebaColor[] }>();
-    // Agrupa SOLO el flujo activo (ya filtrado en `pruebas`).
-    for (const p of pruebas) {
-      const prev = porId.get(p.sc_id) || { cara: caras.find(c => c.id === p.sc_id) || null, pruebas: [] };
-      prev.pruebas.push(p);
-      porId.set(p.sc_id, prev);
-    }
     const tsPrueba = (p: PruebaColor) => (p.created_at ? new Date(p.created_at).getTime() : 0) || p.id;
-    const ordenarPorRecencia = (arr: PruebaColor[]) =>
-      [...arr].sort((a, b) => {
-        const diff = tsPrueba(b) - tsPrueba(a);
-        return diff !== 0 ? diff : b.id - a.id;
-      });
-    // Jos 2026-10-12: ordenar grupos por su prueba mas reciente (desc),
-    // asi el circuito donde se acaba de crear la nueva prueba sale arriba
-    // aunque este mas abajo en el orden original de los circuitos.
-    const grupos: Array<{ scId: number; cara: SolicitudCara | null; pruebas: PruebaColor[] }> = [];
-    for (const [scId, g] of porId.entries()) {
-      grupos.push({ scId, cara: g.cara, pruebas: ordenarPorRecencia(g.pruebas) });
+    const porClave = new Map<string, PruebaColor[]>();
+    for (const p of pruebasDelFlujo) {
+      const clave = claveGrupoPrueba(p);
+      const arr = porClave.get(clave);
+      if (arr) arr.push(p); else porClave.set(clave, [p]);
     }
+    const grupos: GrupoTareas[] = [];
+    for (const [key, lista] of porClave.entries()) {
+      if (lista[0].carpeta_id == null) {
+        const scId = lista[0].sc_id;
+        grupos.push({
+          tipo: 'circuito',
+          key,
+          scId,
+          cara: caras.find(c => c.id === scId) || null,
+          pruebas: [...lista].sort((a, b) => {
+            const diff = tsPrueba(b) - tsPrueba(a);
+            return diff !== 0 ? diff : b.id - a.id;
+          }),
+        });
+        continue;
+      }
+      // Solicitud: una sección por carpeta. Orden estable (alfa por artículo,
+      // igual que el formulario de "Nueva solicitud"); dentro, los artes por
+      // su número (en este modelo `version` numera los artes de la carpeta).
+      const porCarpeta = new Map<number, PruebaColor[]>();
+      for (const p of lista) {
+        const carpetaId = p.carpeta_id as number;
+        const arr = porCarpeta.get(carpetaId);
+        if (arr) arr.push(p); else porCarpeta.set(carpetaId, [p]);
+      }
+      const secciones: SeccionCarpeta[] = [];
+      for (const [carpetaId, artes] of porCarpeta.entries()) {
+        const carpeta = carpetasPorId.get(carpetaId);
+        const scDeLasPruebas = Array.from(new Set(artes.map(a => a.sc_id)));
+        secciones.push({
+          carpetaId,
+          nombreArticulo: carpeta?.nombre_articulo
+            || caras.find(c => c.id === artes[0].sc_id)?.articulo
+            || 'Artículo',
+          scIds: carpeta && carpeta.sc_ids.length > 0 ? carpeta.sc_ids : scDeLasPruebas,
+          pruebas: [...artes].sort((a, b) => (a.version - b.version) || (a.id - b.id)),
+        });
+      }
+      secciones.sort((a, b) => a.nombreArticulo.localeCompare(b.nombreArticulo) || (a.carpetaId - b.carpetaId));
+      grupos.push({ tipo: 'solicitud', key, secciones, pruebas: secciones.flatMap(s => s.pruebas) });
+    }
+    // Jos 2026-10-12: ordenar grupos por su prueba mas reciente (desc), asi
+    // el grupo donde se acaba de crear la nueva prueba sale arriba.
     grupos.sort((a, b) => {
       const maxA = Math.max(...a.pruebas.map(tsPrueba));
       const maxB = Math.max(...b.pruebas.map(tsPrueba));
       return maxB - maxA;
     });
     return grupos;
-  }, [pruebas, carasQuery.data]);
+  }, [pruebasDelFlujo, carasQuery.data, carpetasPorId]);
+
+  // Filtro "por circuito". Una solicitud se muestra COMPLETA si alguna de sus
+  // carpetas incluye un circuito seleccionado (no se parte: sus tareas son de
+  // toda la solicitud).
+  const gruposVisibles = useMemo(() => {
+    if (scIds.length === 0) return gruposTareas; // sin filtro muestra todas
+    const seleccion = new Set(scIds);
+    return gruposTareas.filter(g => g.tipo === 'circuito'
+      ? seleccion.has(g.scId)
+      : g.secciones.some(s => s.scIds.some(id => seleccion.has(id))));
+  }, [gruposTareas, scIds]);
+
+  // Deep-link con circuito preseleccionado (gestión de artes): además del
+  // grupo legacy de ese circuito (que se expande al abrir), expandir las
+  // solicitudes que lo incluyen y abrir en el flujo donde viven sus pruebas.
+  // One-shot por apertura, y espera a que carguen las carpetas para conocer
+  // todos los circuitos de cada una.
+  // Se calcula sobre las pruebas de AMBOS flujos y no sobre gruposTareas (que
+  // solo trae el flujo activo): el modal siempre arranca en 'Prueba de color'
+  // y la solicitud puede vivir en 'Revisión Anticipada'.
+  const expandedForInitialScRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isOpen || !initialScId) {
+      expandedForInitialScRef.current = null;
+      return;
+    }
+    if (expandedForInitialScRef.current === initialScId) return;
+    if (!pruebasQuery.data || carpetasQuery.isLoading) return;
+    expandedForInitialScRef.current = initialScId;
+    const claves = new Set<string>();
+    // Pruebas de ese circuito, en cualquiera de los dos flujos.
+    const delCircuito: PruebaColor[] = [];
+    for (const p of pruebasQuery.data) {
+      const circuitosCarpeta = p.carpeta_id != null ? carpetasPorId.get(p.carpeta_id)?.sc_ids : undefined;
+      if (p.sc_id !== initialScId && !circuitosCarpeta?.includes(initialScId)) continue;
+      delCircuito.push(p);
+      if (p.carpeta_id != null) claves.add(claveGrupoPrueba(p));
+    }
+    if (claves.size > 0) {
+      setExpandedGroups(prev => new Set([...prev, ...claves]));
+    }
+    // Akary 2026-12-03: abrir en el flujo donde está lo que se viene a ver. A
+    // esta entrada se llega desde el aviso de rechazo ("Subir nueva versión"),
+    // así que mandan las rechazadas de ese circuito y, si no hay, todas. Solo
+    // se cambia a 'Revisión Anticipada' si ninguna vive en 'Prueba de color'.
+    const rechazadas = delCircuito.filter(p => p.estatus === 'rechazada');
+    const relevantes = rechazadas.length > 0 ? rechazadas : delCircuito;
+    if (relevantes.length > 0 && relevantes.every(p => (p.tipo || 'prueba_color') === 'revision_anticipada')) {
+      setActiveFlujo('revision_anticipada');
+    }
+  }, [isOpen, initialScId, pruebasQuery.data, carpetasQuery.isLoading, carpetasPorId]);
 
   const circuitoLabel = useMemo(() => {
     // Se usa cuando initialScId esta set — un solo circuito.
     const c = (carasQuery.data || []).find(x => x.id === initialScId);
     if (!c) return '';
     // Jos 2026-10-23: incluir catorcena para contexto rapido.
-    const periodo = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+    // Akary 2026-12-03: la catorcena ("Cat 14 / 2026"); el rango de fechas
+    // queda como respaldo si no está en el catálogo.
+    const periodo = etiquetaCatorcena(c.inicio_periodo, c.fin_periodo, catorcenasQuery.data?.data || [])
+      || formatPeriodo(c.inicio_periodo, c.fin_periodo);
     const base = `${c.articulo || 'Sin articulo'} · ${c.formato || 'Sin formato'} · ${c.plaza || c.ciudad || c.estados || 'Sin plaza'}`;
     return periodo ? `${base} · ${periodo}` : base;
-  }, [carasQuery.data, initialScId]);
+  }, [carasQuery.data, initialScId, catorcenasQuery.data]);
 
   // Jos 2026-10-23: subida multi-archivo. Reemplaza el archivo del slot
   // indicado por el primer file, y los demas files se agregan como slots
@@ -698,7 +872,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                   <Loader2 className="h-4 w-4 animate-spin" /> Cargando pruebas...
                 </div>
               )}
-              {!pruebasQuery.isLoading && pruebas.length === 0 && (
+              {!pruebasQuery.isLoading && gruposVisibles.length === 0 && (
                 <div className={`py-10 px-6 text-center rounded-lg border-2 border-dashed ${isDark ? 'border-zinc-800 text-zinc-500' : 'border-gray-200 text-gray-400'}`}>
                   <Paintbrush className="h-8 w-8 mx-auto mb-2 opacity-50" />
                   <div className="text-sm font-medium mb-1">
@@ -716,21 +890,94 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                 </div>
               )}
 
-              {/* Listado agrupado por circuito — acordeon colapsable */}
-              {pruebas.length > 0 && (
+              {/* Listado — acordeon colapsable. Un grupo por solicitud (modelo
+                  de carpetas) o por circuito (pruebas legacy). */}
+              {gruposVisibles.length > 0 && (
                 <div className="space-y-3">
-                  {pruebasPorCircuito.map(grupo => {
-                    const colapsado = !expandedGroups.has(grupo.scId);
+                  {gruposVisibles.map(grupo => {
+                    const colapsado = !expandedGroups.has(grupo.key);
                     const resumenEstatus = (() => {
                       const counts: Record<string, number> = {};
                       for (const p of grupo.pruebas) counts[p.estatus] = (counts[p.estatus] || 0) + 1;
                       return counts;
                     })();
+                    if (grupo.tipo === 'solicitud') {
+                      // Akary 2026-12-03: UNA solicitud = UN acordeón (antes
+                      // salía un acordeón por cada circuito de la solicitud).
+                      const referencia = grupo.pruebas[0];
+                      const articulos = grupo.secciones.map(s => s.nombreArticulo).join(', ');
+                      const totalArticulos = grupo.secciones.length;
+                      const totalArtes = grupo.pruebas.length;
+                      // Resumen por ETIQUETA visible: varios estatus se leen
+                      // igual (p. ej. 'arte_aprobado' y 'aprobada' = "Aprobado").
+                      const resumenPorEtiqueta: Record<string, number> = {};
+                      for (const [est, n] of Object.entries(resumenEstatus)) {
+                        const etiqueta = ESTATUS_LABEL[est as EstatusPruebaColor] || est;
+                        resumenPorEtiqueta[etiqueta] = (resumenPorEtiqueta[etiqueta] || 0) + n;
+                      }
+                      return (
+                        <div key={grupo.key} className={`rounded-lg border overflow-hidden ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
+                          <button
+                            type="button"
+                            onClick={() => toggleGroup(grupo.key)}
+                            className={`w-full flex items-center gap-2 px-3 py-2 text-left transition-colors ${isDark ? 'bg-zinc-900/60 hover:bg-zinc-800/80' : 'bg-gray-50 hover:bg-gray-100'}`}
+                            title={colapsado ? 'Expandir solicitud' : 'Colapsar solicitud'}
+                          >
+                            <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-600'} ${colapsado ? '-rotate-90' : ''}`} />
+                            <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/15 text-fuchsia-300' : 'bg-fuchsia-50 text-fuchsia-700'}`}>Solicitud</span>
+                            <span className="min-w-0 flex-1 truncate" title={articulos}>
+                              <span className={`text-xs font-semibold ${isDark ? 'text-zinc-200' : 'text-gray-800'}`}>{articulos}</span>
+                              <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                                {' '}· {formatDate(referencia.created_at)} · {referencia.created_by_nombre}
+                              </span>
+                            </span>
+                            <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-zinc-800 text-zinc-400' : 'bg-gray-100 text-gray-600'}`}>
+                              {totalArticulos} {totalArticulos === 1 ? 'artículo' : 'artículos'}
+                            </span>
+                            <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-zinc-800 text-zinc-400' : 'bg-gray-100 text-gray-600'}`}>
+                              {totalArtes} {totalArtes === 1 ? 'arte' : 'artes'}
+                            </span>
+                            {colapsado && (
+                              <span className={`shrink-0 flex items-center gap-1 text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+                                {Object.entries(resumenPorEtiqueta).slice(0, 3).map(([etiqueta, n]) => (
+                                  <span key={etiqueta} className={`px-1.5 py-0.5 rounded border ${isDark ? 'border-zinc-700' : 'border-gray-200'}`}>
+                                    {etiqueta}: {n}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </button>
+                          {!colapsado && (
+                            <div className={`px-3 py-2 ${isDark ? 'bg-zinc-950/40' : 'bg-white'}`}>
+                              <SolicitudCarpetasCard
+                                secciones={grupo.secciones}
+                                pruebas={grupo.pruebas}
+                                caras={carasQuery.data || []}
+                                catorcenas={catorcenas}
+                                isDark={isDark}
+                                puedeGestionar={puedeGestionar}
+                                puedeCrear={puedeCrear}
+                                puedeRevisar={puedeRevisar}
+                                isUpdating={updateEstatusMutation.isPending || deleteMutation.isPending}
+                                initialTareaId={effectiveInitialTareaId}
+                                onInitialTareaIdConsumed={(id) => setLastAutoOpenedTareaId(id)}
+                                onDelete={(pid) => {
+                                  const p = grupo.pruebas.find(x => x.id === pid);
+                                  if (p && confirm(`¿Eliminar la prueba v${p.version} (${p.nombre_arte || 'sin nombre'})?`)) {
+                                    deleteMutation.mutate(pid);
+                                  }
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
                     return (
-                      <div key={grupo.scId} className={`rounded-lg border overflow-hidden ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
+                      <div key={grupo.key} className={`rounded-lg border overflow-hidden ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
                         <button
                           type="button"
-                          onClick={() => toggleGroup(grupo.scId)}
+                          onClick={() => toggleGroup(grupo.key)}
                           className={`w-full flex items-center gap-2 px-3 py-2 text-left transition-colors ${isDark ? 'bg-zinc-900/60 hover:bg-zinc-800/80' : 'bg-gray-50 hover:bg-gray-100'}`}
                           title={colapsado ? 'Expandir grupo' : 'Colapsar grupo'}
                         >
@@ -740,11 +987,18 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                             {grupo.cara?.articulo || 'Circuito'}
                           </span>
                           {grupo.cara && (
-                            <span className={`text-[11px] truncate ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                            <span
+                              className={`text-[11px] truncate ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}
+                              title={formatPeriodo(grupo.cara.inicio_periodo, grupo.cara.fin_periodo) || undefined}
+                            >
                               · {grupo.cara.formato || 'Sin formato'} · {grupo.cara.plaza || grupo.cara.ciudad || grupo.cara.estados || 'Sin plaza'}
                               {(() => {
                                 // Jos 2026-10-23: catorcena en el header del grupo.
-                                const periodo = formatPeriodo(grupo.cara.inicio_periodo, grupo.cara.fin_periodo);
+                                // Akary 2026-12-03: "Cat 14 / 2026" en vez del rango de
+                                // fechas, que queda en el tooltip y como respaldo si la
+                                // catorcena no está en el catálogo.
+                                const periodo = etiquetaCatorcena(grupo.cara.inicio_periodo, grupo.cara.fin_periodo, catorcenas)
+                                  || formatPeriodo(grupo.cara.inicio_periodo, grupo.cara.fin_periodo);
                                 return periodo ? ` · ${periodo}` : '';
                               })()}
                             </span>
@@ -802,6 +1056,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                                       key={sg.key}
                                       pruebas={sg.pruebas}
                                       cara={grupo.cara}
+                                      catorcenas={catorcenas}
                                       isDark={isDark}
                                       puedeGestionar={puedeGestionar}
                                       puedeCrear={puedeCrear}
@@ -824,6 +1079,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                                     key={p.id}
                                     prueba={p}
                                     cara={grupo.cara}
+                                    catorcenas={catorcenas}
                                     isDark={isDark}
                                     puedeGestionar={puedeGestionar}
                                     puedeCrear={puedeCrear}
@@ -1226,6 +1482,7 @@ function TabButton({ active, onClick, isDark, icon, label, badge }: {
 function PruebaCard({
   prueba,
   cara,
+  catorcenas,
   isDark,
   puedeGestionar,
   puedeCrear,
@@ -1238,6 +1495,8 @@ function PruebaCard({
 }: {
   prueba: PruebaColor;
   cara: SolicitudCara | null;
+  // Catálogo de catorcenas, para mostrar la del circuito.
+  catorcenas: Catorcena[];
   isDark: boolean;
   puedeGestionar: boolean;
   puedeCrear: boolean;
@@ -1333,7 +1592,11 @@ function PruebaCard({
             items.push(['Plaza', plazaCorta, plazaRaw]);
           }
           if (cara.formato) items.push(['Formato', cara.formato]);
-          if (periodo) items.push(['Catorcena', periodo]);
+          // Akary 2026-12-03: número de catorcena ("14 / 2026"); las fechas quedan
+          // en el tooltip, y como respaldo si la catorcena no está en el catálogo.
+          const catorcena = etiquetaCatorcena(cara.inicio_periodo, cara.fin_periodo, catorcenas);
+          if (catorcena) items.push(['Catorcena', catorcena.replace(/Cat /g, ''), periodo || undefined]);
+          else if (periodo) items.push(['Catorcena', periodo]);
           if (items.length === 0) return null;
           return (
             <div className={`text-[11px] flex flex-wrap gap-x-3 gap-y-1 rounded-md px-2 py-1.5 ${isDark ? 'bg-zinc-900/50 border border-zinc-800' : 'bg-gray-50 border border-gray-200'}`}>
@@ -1425,6 +1688,262 @@ function PruebaCard({
   );
 }
 
+// Badge resumen de un lote de artes (cuántos pendientes / aprobados /
+// rechazados). Lo comparten la card de lote por circuito (PruebaBatchCard) y
+// la de solicitud (SolicitudCarpetasCard).
+function badgeResumenArtes(pruebas: PruebaColor[], isDark: boolean): { label: string; cls: string } {
+  const total = pruebas.length;
+  let aprobadas = 0, rechazadas = 0, pendientes = 0;
+  for (const p of pruebas) {
+    if (p.estatus === 'arte_aprobado' || p.estatus === 'aprobada' || p.estatus === 'enviada_proveedor') aprobadas++;
+    else if (p.estatus === 'rechazada') rechazadas++;
+    else pendientes++;
+  }
+  if (pendientes === total) {
+    return { label: `Pendiente de revisión (${total})`, cls: isDark ? 'bg-amber-500/15 text-amber-200 border-amber-500/40' : 'bg-amber-50 text-amber-800 border-amber-300' };
+  }
+  if (aprobadas === total) {
+    // Jos 2026-11-30: label unificado "Aprobado" (masculino) en los 3 flujos.
+    return { label: total === 1 ? 'Aprobado' : `Todos aprobados (${total})`, cls: isDark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-emerald-50 text-emerald-800 border-emerald-300' };
+  }
+  if (rechazadas === total) {
+    return { label: total === 1 ? 'Rechazado' : `Todos rechazados (${total})`, cls: isDark ? 'bg-red-500/15 text-red-200 border-red-500/40' : 'bg-red-50 text-red-800 border-red-300' };
+  }
+  const partes: string[] = [];
+  if (aprobadas) partes.push(`${aprobadas} aprobado${aprobadas === 1 ? '' : 's'}`);
+  if (rechazadas) partes.push(`${rechazadas} rechazado${rechazadas === 1 ? '' : 's'}`);
+  if (pendientes) partes.push(`${pendientes} pendiente${pendientes === 1 ? '' : 's'}`);
+  return { label: partes.join(' · '), cls: isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-300' };
+}
+
+// Color del chip de estatus de un arte dentro de un lote.
+function estiloEstatusArte(estatus: EstatusPruebaColor, isDark: boolean): string {
+  if (estatus === 'arte_aprobado' || estatus === 'aprobada' || estatus === 'enviada_proveedor')
+    return isDark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-emerald-50 text-emerald-800 border-emerald-300';
+  if (estatus === 'rechazada')
+    return isDark ? 'bg-red-500/15 text-red-200 border-red-500/40' : 'bg-red-50 text-red-800 border-red-300';
+  return isDark ? 'bg-amber-500/15 text-amber-200 border-amber-500/40' : 'bg-amber-50 text-amber-800 border-amber-300';
+}
+
+// ─── Card de SOLICITUD del modelo de carpetas ───────────────────────────
+// Akary 2026-12-03: una solicitud nueva crea N carpetas (una por artículo
+// único) + UNA tarea de Revisión para todo. El listado agrupaba por circuito,
+// así que una sola solicitud salía partida en N acordeones con la misma tarea
+// repetida dentro de cada uno. Esta card pinta la solicitud completa: una
+// sección por artículo (todos sus circuitos + sus artes) y UNA sola lista de
+// tareas.
+function SolicitudCarpetasCard({
+  secciones,
+  pruebas,
+  caras,
+  catorcenas,
+  isDark,
+  puedeGestionar,
+  puedeCrear,
+  puedeRevisar,
+  isUpdating,
+  onDelete,
+  initialTareaId,
+  onInitialTareaIdConsumed,
+}: {
+  secciones: SeccionCarpeta[];
+  // Todas las pruebas de la solicitud, en el orden de las secciones (N >= 1).
+  pruebas: PruebaColor[];
+  // Circuitos de la propuesta, para resolver el detalle de cada sc_id.
+  caras: SolicitudCara[];
+  // Catálogo de catorcenas, para etiquetar cada circuito con la suya.
+  catorcenas: Catorcena[];
+  isDark: boolean;
+  puedeGestionar: boolean;
+  puedeCrear: boolean;
+  puedeRevisar: boolean;
+  isUpdating: boolean;
+  onDelete: (pruebaId: number) => void;
+  initialTareaId?: number;
+  onInitialTareaIdConsumed?: (id: number) => void;
+}) {
+  // Representante de la solicitud: TareasAsociadasSection carga las tareas con
+  // su id y el back devuelve las de TODAS las pruebas que comparten su
+  // tarea_revision_id, es decir, las de la solicitud completa.
+  const representante = pruebas[0];
+  const carasPorId = useMemo(() => {
+    const m = new Map<number, SolicitudCara>();
+    for (const c of caras) m.set(c.id, c);
+    return m;
+  }, [caras]);
+  const caraDe = (p: PruebaColor): SolicitudCara | null => carasPorId.get(p.sc_id) || null;
+
+  // Mismo queryKey que TareasAsociadasSection: reutiliza el cache de
+  // react-query (sin doble fetch) para el ZIP de aprobados de cada arte.
+  const tareasArtesQuery = useQuery({
+    queryKey: ['pruebas-color', 'tareas', representante.id],
+    queryFn: () => pruebasColorService.listarTareas(representante.id),
+    staleTime: 10_000,
+  });
+  const [descargandoZipId, setDescargandoZipId] = useState<number | null>(null);
+  const handleDescargarZip = async (p: PruebaColor) => {
+    if (descargandoZipId != null) return;
+    try {
+      setDescargandoZipId(p.id);
+      // La query trae las tareas de TODA la solicitud. Al ZIP de un arte solo
+      // van las que lo referencian; si no, cada arte bajaría también los artes
+      // aprobados de los demás artículos (vienen en sus tareas de Seguimiento).
+      const tareasDelArte = (tareasArtesQuery.data || []).filter(t => tareaIncluyePrueba(t, p.id));
+      await pruebasColorService.descargarArtesZip(p, tareasDelArte);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Error al descargar ZIP de artes');
+    } finally {
+      setDescargandoZipId(null);
+    }
+  };
+
+  const estatusBadge = badgeResumenArtes(pruebas, isDark);
+
+  return (
+    <div className={`rounded-lg border overflow-hidden ${isDark ? 'bg-zinc-800/50 border-zinc-700' : 'bg-white border-gray-200'}`}>
+      {/* Header: resumen de estatus + solicitante */}
+      <div className={`px-3 py-2.5 flex items-center gap-2 flex-wrap border-b ${isDark ? 'border-zinc-800 bg-zinc-900/40' : 'border-gray-100 bg-gray-50/60'}`}>
+        <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${estatusBadge.cls}`}>
+          {estatusBadge.label}
+        </span>
+        <span className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
+          Solicitado por <span className={isDark ? 'text-zinc-200' : 'text-gray-800'}>{representante.created_by_nombre}</span> · {formatDate(representante.created_at)}
+        </span>
+      </div>
+
+      <div className="px-3 py-2.5 space-y-2">
+        {representante.notas && (
+          <div className={`text-xs rounded-md px-2.5 py-1.5 whitespace-pre-wrap ${isDark ? 'bg-zinc-900/60 text-zinc-200 border border-zinc-800' : 'bg-gray-50 text-gray-700 border border-gray-200'}`}>
+            {representante.notas}
+          </div>
+        )}
+
+        {/* Una sección por artículo (carpeta): sus circuitos y sus artes */}
+        {secciones.map(s => {
+          const circuitos = s.scIds
+            .map(id => ({ id, cara: carasPorId.get(id) || null }))
+            .sort((a, b) => (a.cara?.inicio_periodo || '').localeCompare(b.cara?.inicio_periodo || '') || (a.id - b.id));
+          return (
+            <div key={s.carpetaId} className={`rounded-md border overflow-hidden ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
+              <div className={`px-2.5 py-2 space-y-1.5 border-b ${isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-gray-200 bg-gray-50'}`}>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className={`text-xs font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                    {s.nombreArticulo}
+                  </span>
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-zinc-800 text-zinc-400' : 'bg-gray-100 text-gray-600'}`}>
+                    {s.pruebas.length} {s.pruebas.length === 1 ? 'arte' : 'artes'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {circuitos.map(({ id, cara }) => {
+                    // Mismo criterio de "Plaza" que PruebaCard: campo plaza y,
+                    // si falta, estados/ciudad acortado a "X + N más".
+                    const plazaRaw = cara ? (cara.plaza || cara.estados || cara.ciudad || '').trim() : '';
+                    const partesPlaza = plazaRaw.split(',').map(x => x.trim()).filter(Boolean);
+                    const plazaCorta = partesPlaza.length > 1 ? `${partesPlaza[0]} + ${partesPlaza.length - 1} más` : plazaRaw;
+                    // Akary 2026-12-03: se muestra la catorcena ("Cat 14 / 2026")
+                    // y no el rango de fechas; las fechas quedan en el tooltip.
+                    // Si la catorcena no se puede resolver, cae a las fechas.
+                    const periodo = cara ? formatPeriodo(cara.inicio_periodo, cara.fin_periodo) : null;
+                    const catorcena = cara ? etiquetaCatorcena(cara.inicio_periodo, cara.fin_periodo, catorcenas) : null;
+                    const detalle = [cara?.formato, plazaCorta, catorcena || periodo].filter(Boolean).join(' · ');
+                    return (
+                      <span
+                        key={id}
+                        className={`inline-flex items-center gap-1 max-w-full text-[11px] rounded border px-1.5 py-0.5 ${isDark ? 'border-zinc-800 bg-zinc-900/60 text-zinc-400' : 'border-gray-200 bg-white text-gray-600'}`}
+                        title={[plazaRaw, periodo].filter(Boolean).join(' · ') || undefined}
+                      >
+                        <span className={`shrink-0 font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{id}</span>
+                        {detalle && <span className="truncate">{detalle}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className={`divide-y ${isDark ? 'divide-zinc-800' : 'divide-gray-200'}`}>
+                {s.pruebas.map(p => (
+                  <div key={p.id} className={`px-2.5 py-2 flex items-center gap-2 flex-wrap ${isDark ? 'bg-zinc-900/30' : 'bg-white'}`}>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
+                      v{p.version}
+                    </span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold shrink-0 ${estiloEstatusArte(p.estatus, isDark)}`}>
+                      {ESTATUS_LABEL[p.estatus]}
+                    </span>
+                    <span className={`text-xs font-medium truncate flex-1 min-w-[120px] ${isDark ? 'text-zinc-100' : 'text-gray-900'}`} title={p.nombre_arte || `Prueba #${p.id}`}>
+                      {p.nombre_arte || `Prueba #${p.id}`}
+                    </span>
+                    {p.archivo && (
+                      <a href={p.archivo} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-fuchsia-300 border-fuchsia-500/40 hover:bg-fuchsia-500/10' : 'text-fuchsia-700 border-fuchsia-300 hover:bg-fuchsia-50'}`}>
+                        <FileImage className="h-3 w-3" /> Ver
+                      </a>
+                    )}
+                    {p.archivo && (
+                      <a
+                        href={p.archivo}
+                        download={p.nombre_arte || `prueba-${p.id}-v${p.version}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/10' : 'text-indigo-700 border-indigo-300 hover:bg-indigo-50'}`}
+                        title="Descargar este arte"
+                      >
+                        <Download className="h-3 w-3" /> Descargar
+                      </a>
+                    )}
+                    {p.enlace_externo && (
+                      <a href={p.enlace_externo} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/10' : 'text-cyan-700 border-cyan-300 hover:bg-cyan-50'}`}>
+                        <ExternalLink className="h-3 w-3" /> Link
+                      </a>
+                    )}
+                    {/* Mismo ZIP de aprobados que tenía la card individual
+                        (PruebaCard), ahora por arte dentro de la solicitud. */}
+                    <button
+                      type="button"
+                      onClick={() => handleDescargarZip(p)}
+                      disabled={descargandoZipId != null || tareasArtesQuery.isLoading}
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 transition-colors ${isDark ? 'text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/10' : 'text-emerald-700 border-emerald-300 hover:bg-emerald-50'} disabled:opacity-50`}
+                      title="Descargar los artes aprobados de esta prueba en un ZIP"
+                    >
+                      {descargandoZipId === p.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                      {descargandoZipId === p.id ? 'Preparando...' : 'Aprobados (ZIP)'}
+                    </button>
+                    {puedeGestionar && (
+                      <button
+                        onClick={() => onDelete(p.id)}
+                        disabled={isUpdating}
+                        className={`shrink-0 p-1 rounded transition-colors ${isDark ? 'text-zinc-500 hover:text-red-300 hover:bg-red-500/10' : 'text-gray-400 hover:text-red-600 hover:bg-red-50'} disabled:opacity-50`}
+                        title={`Eliminar v${p.version}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* UNA sola sección de tareas para toda la solicitud. Cada tarea se abre
+          con el arte y el circuito al que pertenece (resolverCara), no con los
+          del representante. */}
+      <TareasAsociadasSection
+        prueba={representante}
+        cara={caraDe(representante)}
+        isDark={isDark}
+        puedeGestionar={puedeGestionar}
+        puedeCrear={puedeCrear}
+        puedeRevisar={puedeRevisar}
+        initialTareaId={initialTareaId}
+        onInitialTareaIdConsumed={onInitialTareaIdConsumed}
+        pruebasHermanas={pruebas}
+        titulo="Tareas de la solicitud"
+        resolverCara={caraDe}
+      />
+    </div>
+  );
+}
+
 // ─── Card AGRUPADA: N pruebas que comparten tarea de Revisión (batch) ───
 // Jos 2026-11-27: antes se pintaba UNA card por cada prueba del batch, lo
 // que dejaba v1/v2/... con la MISMA tarea de Revisión duplicada. Ahora las
@@ -1433,6 +1952,7 @@ function PruebaCard({
 function PruebaBatchCard({
   pruebas,
   cara,
+  catorcenas,
   isDark,
   puedeGestionar,
   puedeCrear,
@@ -1444,6 +1964,8 @@ function PruebaBatchCard({
 }: {
   pruebas: PruebaColor[]; // N > 1, mismo tarea_revision_id
   cara: SolicitudCara | null;
+  // Catálogo de catorcenas, para mostrar la del circuito.
+  catorcenas: Catorcena[];
   isDark: boolean;
   puedeGestionar: boolean;
   puedeCrear: boolean;
@@ -1459,41 +1981,7 @@ function PruebaBatchCard({
   const totalArtes = pruebas.length;
 
   // Resumen de estatus del batch para el badge principal.
-  const resumen = useMemo(() => {
-    let aprobadas = 0, rechazadas = 0, pendientes = 0;
-    for (const p of pruebas) {
-      if (p.estatus === 'arte_aprobado' || p.estatus === 'aprobada' || p.estatus === 'enviada_proveedor') aprobadas++;
-      else if (p.estatus === 'rechazada') rechazadas++;
-      else pendientes++;
-    }
-    return { aprobadas, rechazadas, pendientes };
-  }, [pruebas]);
-
-  const estatusBadge = (() => {
-    if (resumen.pendientes === totalArtes) {
-      return { label: `Pendiente de revisión (${totalArtes})`, cls: isDark ? 'bg-amber-500/15 text-amber-200 border-amber-500/40' : 'bg-amber-50 text-amber-800 border-amber-300' };
-    }
-    if (resumen.aprobadas === totalArtes) {
-      // Jos 2026-11-30: label unificado "Aprobado" (masculino) en los 3 flujos.
-      return { label: totalArtes === 1 ? 'Aprobado' : `Todos aprobados (${totalArtes})`, cls: isDark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-emerald-50 text-emerald-800 border-emerald-300' };
-    }
-    if (resumen.rechazadas === totalArtes) {
-      return { label: totalArtes === 1 ? 'Rechazado' : `Todos rechazados (${totalArtes})`, cls: isDark ? 'bg-red-500/15 text-red-200 border-red-500/40' : 'bg-red-50 text-red-800 border-red-300' };
-    }
-    const partes: string[] = [];
-    if (resumen.aprobadas) partes.push(`${resumen.aprobadas} aprobado${resumen.aprobadas === 1 ? '' : 's'}`);
-    if (resumen.rechazadas) partes.push(`${resumen.rechazadas} rechazado${resumen.rechazadas === 1 ? '' : 's'}`);
-    if (resumen.pendientes) partes.push(`${resumen.pendientes} pendiente${resumen.pendientes === 1 ? '' : 's'}`);
-    return { label: partes.join(' · '), cls: isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-300' };
-  })();
-
-  const artesEstatusStyle = (estatus: EstatusPruebaColor): string => {
-    if (estatus === 'arte_aprobado' || estatus === 'aprobada' || estatus === 'enviada_proveedor')
-      return isDark ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40' : 'bg-emerald-50 text-emerald-800 border-emerald-300';
-    if (estatus === 'rechazada')
-      return isDark ? 'bg-red-500/15 text-red-200 border-red-500/40' : 'bg-red-50 text-red-800 border-red-300';
-    return isDark ? 'bg-amber-500/15 text-amber-200 border-amber-500/40' : 'bg-amber-50 text-amber-800 border-amber-300';
-  };
+  const estatusBadge = badgeResumenArtes(pruebas, isDark);
 
   return (
     <div className={`rounded-lg border overflow-hidden ${isDark ? 'bg-zinc-800/50 border-zinc-700' : 'bg-white border-gray-200'}`}>
@@ -1521,7 +2009,11 @@ function PruebaBatchCard({
           const plazaRaw = (cara.plaza || '').trim();
           if (plazaRaw) items.push(['Plaza', plazaRaw, plazaRaw]);
           if (cara.formato) items.push(['Formato', cara.formato]);
-          if (periodo) items.push(['Catorcena', periodo]);
+          // Akary 2026-12-03: número de catorcena ("14 / 2026"); las fechas quedan
+          // en el tooltip, y como respaldo si la catorcena no está en el catálogo.
+          const catorcena = etiquetaCatorcena(cara.inicio_periodo, cara.fin_periodo, catorcenas);
+          if (catorcena) items.push(['Catorcena', catorcena.replace(/Cat /g, ''), periodo || undefined]);
+          else if (periodo) items.push(['Catorcena', periodo]);
           if (items.length === 0) return null;
           return (
             <div className={`text-[11px] flex flex-wrap gap-x-3 gap-y-1 rounded-md px-2 py-1.5 ${isDark ? 'bg-zinc-900/50 border border-zinc-800' : 'bg-gray-50 border border-gray-200'}`}>
@@ -1552,7 +2044,7 @@ function PruebaBatchCard({
               <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
                 v{p.version}
               </span>
-              <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold shrink-0 ${artesEstatusStyle(p.estatus)}`}>
+              <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold shrink-0 ${estiloEstatusArte(p.estatus, isDark)}`}>
                 {ESTATUS_LABEL[p.estatus]}
               </span>
               <span className={`text-xs font-medium truncate flex-1 min-w-[120px] ${isDark ? 'text-zinc-100' : 'text-gray-900'}`} title={p.nombre_arte || `Prueba #${p.id}`}>
@@ -1621,6 +2113,11 @@ function tareaReferenciaA(
   tipo: string,
 ): boolean {
   if (tarea.tipo !== tipo) return false;
+  return tareaIncluyePrueba(tarea, pruebaId);
+}
+
+// Igual que tareaReferenciaA pero sin filtrar por tipo de tarea.
+function tareaIncluyePrueba(tarea: TareaAsociadaPruebaColor, pruebaId: number): boolean {
   if (!tarea.contenido) return true;
   try {
     const c = JSON.parse(tarea.contenido);
@@ -1638,6 +2135,26 @@ function tareaReferenciaA(
   } catch { return true; }
 }
 
+// Akary 2026-12-03: ids de las pruebas a las que apunta el contenido de una
+// tarea: `pruebaColorId` (singular) y `pruebaColorIds` (tareas agrupadas: lotes
+// y tareas por carpeta, que no traen el singular). Acepta el contenido como
+// texto JSON o ya parseado; devuelve [] si no se puede leer.
+function idsPruebaDeContenido(contenido: unknown): number[] {
+  let c: { pruebaColorId?: unknown; pruebaColorIds?: unknown } | null = null;
+  try {
+    c = typeof contenido === 'string' ? JSON.parse(contenido) : (contenido as typeof c);
+  } catch { return []; }
+  if (!c || typeof c !== 'object') return [];
+  const ids: number[] = [];
+  const agregar = (v: unknown) => {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0 && !ids.includes(n)) ids.push(n);
+  };
+  if (c.pruebaColorId != null) agregar(c.pruebaColorId);
+  if (Array.isArray(c.pruebaColorIds)) c.pruebaColorIds.forEach(agregar);
+  return ids;
+}
+
 // NO deben ser botones directos del modal; deben vivir dentro de la "tarea
 // abierta". Implementacion: cada tarea es clickeable y al expandirla aparece
 // el panel con las acciones (resolver). El estado colapsado solo muestra el
@@ -1652,6 +2169,8 @@ function TareasAsociadasSection({
   initialTareaId,
   onInitialTareaIdConsumed,
   pruebasHermanas,
+  titulo,
+  resolverCara,
 }: {
   prueba: PruebaColor;
   cara: SolicitudCara | null;
@@ -1664,6 +2183,13 @@ function TareasAsociadasSection({
   // Jos 2026-11-27: pruebas del mismo batch (si aplica) — para mostrar en
   // cada tarea del drawer a cuál arte específico corresponde (v4, v3, etc.).
   pruebasHermanas?: PruebaColor[];
+  // Akary 2026-12-03: título de la sección. La card de solicitud junta varias
+  // carpetas y muestra "Tareas de la solicitud"; por defecto "Tareas de la prueba".
+  titulo?: string;
+  // Akary 2026-12-03: en una solicitud multi-carpeta cada arte vive en el
+  // circuito de su artículo. Si viene, la tarea se abre con el circuito del
+  // arte al que pertenece en vez del circuito fijo `cara`.
+  resolverCara?: (p: PruebaColor) => SolicitudCara | null;
 }) {
   const pruebaId = prueba.id;
   const queryClient = useQueryClient();
@@ -1789,7 +2315,7 @@ function TareasAsociadasSection({
   return (
     <div className={`border-t ${isDark ? 'border-zinc-800 bg-zinc-900/30' : 'border-gray-200 bg-gray-50/50'}`}>
       <div className={`px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-        <ClipboardList className="h-3 w-3" /> Tareas de la prueba ({tareas.length})
+        <ClipboardList className="h-3 w-3" /> {titulo || 'Tareas de la prueba'} ({tareas.length})
       </div>
       <div className={`px-3 pb-3 space-y-1.5`}>
         {tareas.map(t => {
@@ -1817,13 +2343,27 @@ function TareasAsociadasSection({
           // -> etiquetamos con v+nombre de esa prueba; (b) batch con
           // pruebaColorIds array -> mostramos "N artes" para avisar que agrupa.
           let countBatch: number | null = null;
+          // Akary 2026-12-03: artículo (carpeta) de la tarea. En el modelo de
+          // carpetas, Seguimiento y Corrección se crean UNA POR CARPETA; como
+          // la solicitud ya se ve en una sola lista, sin esto no se distingue
+          // de qué artículo es cada una.
+          let carpetaNombre: string | null = null;
           if (t.contenido) {
             try {
               const c = JSON.parse(t.contenido);
+              if (typeof c.carpetaNombre === 'string' && c.carpetaNombre.trim()) {
+                carpetaNombre = c.carpetaNombre.trim();
+              }
               if (Array.isArray(c.pruebaColorIds) && c.pruebaColorIds.length > 1) {
                 countBatch = c.pruebaColorIds.length;
               } else if (pruebasHermanas && pruebasHermanas.length > 1) {
-                const pid = Number(c.pruebaColorId);
+                // Las tareas por carpeta con UN solo arte traen el id dentro
+                // de pruebaColorIds (array de 1), sin pruebaColorId suelto.
+                const pid = Number(
+                  Array.isArray(c.pruebaColorIds) && c.pruebaColorIds.length === 1
+                    ? c.pruebaColorIds[0]
+                    : c.pruebaColorId,
+                );
                 if (Number.isFinite(pid)) {
                   const p = pruebasHermanas.find(x => x.id === pid);
                   if (p) arteAsociado = { version: p.version, nombre: p.nombre_arte };
@@ -1850,6 +2390,11 @@ function TareasAsociadasSection({
                   <span className={`text-xs font-medium truncate ${isDark ? 'text-zinc-100' : 'text-gray-800'}`} title={t.tipo || ''}>
                     {nombreTarea}
                   </span>
+                  {carpetaNombre && (
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium truncate max-w-[180px] ${isDark ? 'bg-zinc-700/60 text-zinc-200 border border-zinc-600' : 'bg-gray-100 text-gray-700 border border-gray-200'}`} title={carpetaNombre}>
+                      {carpetaNombre}
+                    </span>
+                  )}
                   {arteAsociado && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium truncate max-w-[160px] ${isDark ? 'bg-fuchsia-500/15 text-fuchsia-200 border border-fuchsia-500/30' : 'bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200'}`} title={arteAsociado.nombre || ''}>
                       v{arteAsociado.version}{arteAsociado.nombre ? ` · ${arteAsociado.nombre}` : ''}
@@ -1919,12 +2464,29 @@ function TareasAsociadasSection({
           try {
             const c = JSON.parse(tareaAbierta.contenido);
             const pidSingular = Number(c.pruebaColorId);
-            if (Number.isFinite(pidSingular)) {
-              const match = pruebasHermanas.find(p => p.id === pidSingular);
-              if (match) pruebaParaModal = match;
+            const match = Number.isFinite(pidSingular)
+              ? pruebasHermanas.find(p => p.id === pidSingular)
+              : undefined;
+            if (match) {
+              pruebaParaModal = match;
+            } else if (Array.isArray(c.pruebaColorIds)) {
+              // Akary 2026-12-03: las tareas agrupadas por carpeta (Seguimiento
+              // / Corrección del modelo de carpetas) solo traen pruebaColorIds.
+              // Si el representante no es una de ellas, usar la primera hermana
+              // que sí: el back rechaza la acción cuando la prueba no pertenece
+              // a la tarea, y los flags de Impresión/Recepción son por prueba.
+              const ids = new Set((c.pruebaColorIds as unknown[]).map(v => Number(v)));
+              if (!ids.has(prueba.id)) {
+                const delGrupo = pruebasHermanas.find(p => ids.has(p.id));
+                if (delGrupo) pruebaParaModal = delGrupo;
+              }
             }
           } catch { /* ignore */ }
         }
+        // Circuito con el que se abre la tarea: el del arte al que pertenece
+        // cuando el padre sabe resolverlo (solicitud multi-carpeta); si no, el
+        // circuito fijo de la card, como siempre.
+        const caraParaModal = resolverCara ? resolverCara(pruebaParaModal) : cara;
         return contenidoBatch ? (
           <AtenderRevisionBatchModal
             tarea={tareaAbierta}
@@ -1954,7 +2516,7 @@ function TareasAsociadasSection({
             tarea={tareaAbierta}
             prueba={pruebaParaModal}
             pruebasHermanas={pruebasHermanas}
-            cara={cara}
+            cara={caraParaModal}
             isDark={isDark}
             puedeCrear={puedeCrear}
             puedeRevisar={puedeRevisar}
