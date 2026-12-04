@@ -3018,6 +3018,17 @@ function AtenderTareaModal({
   // etiqueta) mostrar en grande cuando el revisor da clic en "Ver arte".
   const [lightboxArteBatch, setLightboxArteBatch] = useState<{ url: string; label: string } | null>(null);
 
+  // Jos 2026-12-04: acordeones por articulo. Arrancan todos abiertos; el
+  // usuario puede colapsar los que no quiere ver.
+  const [carpetasColapsadas, setCarpetasColapsadas] = useState<Set<number>>(new Set());
+  const toggleCarpetaColapsada = (id: number) => {
+    setCarpetasColapsadas(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
   // Reenvio inline — Jos 2026-10-12: cuando la tarea es Revisión Rechazada,
   // el creador puede re-subir arte sobre la misma prueba (NO crea v2).
   // Se expone un formulario dentro del mismo modalsito.
@@ -3208,16 +3219,26 @@ function AtenderTareaModal({
               botón baja ese arte asignado a la carpeta correspondiente. */}
           {carpetasInfo.length > 0 && (
             <div className="space-y-2">
-              {carpetasInfo.map(c => (
-                <div key={c.id} className={`rounded-lg border p-3 space-y-1.5 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
-                  <div className="flex items-center gap-2 flex-wrap justify-between">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>Carpeta</span>
-                      <span className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{c.nombre}</span>
+              {carpetasInfo.map(c => {
+                const colapsada = carpetasColapsadas.has(c.id);
+                return (
+                <div key={c.id} className={`rounded-lg border ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+                  {/* Header del acordeon — click en cualquier parte toggle;
+                      el boton Descargar vive al lado y no propaga el click. */}
+                  <button
+                    type="button"
+                    onClick={() => toggleCarpetaColapsada(c.id)}
+                    className={`w-full px-3 py-2.5 flex items-center gap-2 flex-wrap justify-between text-left ${colapsada ? '' : 'border-b'} ${isDark ? 'border-fuchsia-500/20' : 'border-fuchsia-200'}`}
+                  >
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-600'} ${colapsada ? '-rotate-90' : ''}`} />
+                      <span className={`text-xs font-semibold truncate ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{c.nombre}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={async (e) => {
+                        e.stopPropagation();
                         const artes: Array<{ id?: number; archivo: string; nombre_arte: string | null; version?: number | null }> = [];
                         if (avisoSeguimiento && avisoSeguimiento.artes.length > 0) {
                           for (const a of avisoSeguimiento.artes) {
@@ -3230,45 +3251,50 @@ function AtenderTareaModal({
                         } else if (prueba.archivo) {
                           artes.push({ id: prueba.id, archivo: prueba.archivo, nombre_arte: prueba.nombre_arte, version: prueba.version });
                         }
-                        if (artes.length === 0) { alert('No hay artes en esta carpeta para descargar.'); return; }
+                        if (artes.length === 0) { alert('No hay artes de este artículo para descargar.'); return; }
                         try {
                           await pruebasColorService.descargarArtesDeCarpeta(c.nombre, artes);
-                        } catch (e) {
-                          alert(e instanceof Error ? e.message : 'Error al descargar ZIP');
+                        } catch (err) {
+                          alert(err instanceof Error ? err.message : 'Error al descargar ZIP');
                         }
                       }}
-                      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
-                      title="Descargar ZIP con los artes de la carpeta"
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 cursor-pointer ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                      title="Descargar ZIP con los artes de este artículo"
                     >
-                      <Download className="h-3 w-3" /> Descargar carpeta
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-1 text-[11px]">
-                    {mostrarEnlaceCliente && (
-                      <div>
-                        <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Cliente:</span>
-                        {c.enlaceCliente ? (
-                          <a href={c.enlaceCliente} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceCliente}>
-                            {c.enlaceCliente}
-                          </a>
-                        ) : (
-                          <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace del cliente)</span>
+                      <Download className="h-3 w-3" /> Descargar
+                    </span>
+                  </button>
+                  {!colapsada && (
+                    <div className="px-3 py-2 space-y-1">
+                      <div className="grid grid-cols-1 gap-1 text-[11px]">
+                        {mostrarEnlaceCliente && (
+                          <div>
+                            <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Cliente:</span>
+                            {c.enlaceCliente ? (
+                              <a href={c.enlaceCliente} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceCliente}>
+                                {c.enlaceCliente}
+                              </a>
+                            ) : (
+                              <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace del cliente)</span>
+                            )}
+                          </div>
                         )}
+                        <div>
+                          <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Interno:</span>
+                          {c.enlaceInterno ? (
+                            <a href={c.enlaceInterno} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceInterno}>
+                              {c.enlaceInterno}
+                            </a>
+                          ) : (
+                            <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace interno)</span>
+                          )}
+                        </div>
                       </div>
-                    )}
-                    <div>
-                      <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Interno:</span>
-                      {c.enlaceInterno ? (
-                        <a href={c.enlaceInterno} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceInterno}>
-                          {c.enlaceInterno}
-                        </a>
-                      ) : (
-                        <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace interno)</span>
-                      )}
                     </div>
-                  </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -3293,7 +3319,6 @@ function AtenderTareaModal({
                   <Fragment key={arte.pruebaColorId ?? idx}>
                   {esInicioGrupo && carpetaDeEste && (
                     <div className={`flex items-center gap-1.5 pt-1 first:pt-0 ${isDark ? 'text-emerald-200' : 'text-emerald-800'}`}>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-emerald-500/20' : 'bg-emerald-100'}`}>Carpeta</span>
                       <span className="text-[11px] font-semibold">{carpetaDeEste.nombre}</span>
                     </div>
                   )}
@@ -3394,7 +3419,6 @@ function AtenderTareaModal({
                   <Fragment key={arte.pruebaColorId ?? idx}>
                   {esInicioGrupo && carpetaDeEste && (
                     <div className={`flex items-center gap-1.5 pt-1 first:pt-0 ${isDark ? 'text-red-200' : 'text-red-800'}`}>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-red-500/20' : 'bg-red-100'}`}>Carpeta</span>
                       <span className="text-[11px] font-semibold">{carpetaDeEste.nombre}</span>
                     </div>
                   )}
