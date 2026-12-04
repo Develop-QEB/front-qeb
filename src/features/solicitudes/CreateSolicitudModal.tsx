@@ -27,6 +27,7 @@ import { NotasDireccionBitacora } from '../notificaciones/NotasDireccionBitacora
 import { NuevaNotaDireccionModal } from '../notificaciones/NuevaNotaDireccionModal';
 import { notasDireccionService } from '../../services/notasDireccion.service';
 import { articuloValidoEnPeriodo } from '../../lib/periodos';
+import { sapFetch } from '../../lib/sapFetch';
 
 // Tarifas now come from SAP (U_IMU_PublicPrice = tarifa publica, PriceList 11 = tarifa piso)
 
@@ -944,7 +945,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       }
       // Fetch from SAP
       try {
-        const response = await fetch(`${SAP_BASE_URL}/articulos`);
+        const response = await sapFetch(`${SAP_BASE_URL}/articulos`);
         if (!response.ok) throw new Error('Error fetching articulos data');
         const data = await response.json();
         const raw = (data.value || data) as SAPArticulo[];

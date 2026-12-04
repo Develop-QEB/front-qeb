@@ -18,6 +18,7 @@ import { useThemeStore } from '../../store/themeStore';
 import { getPermissions } from '../../lib/permissions';
 import { useSocketCampana } from '../../hooks/useSocket';
 import { NotasDireccionBitacora } from '../notificaciones/NotasDireccionBitacora';
+import { sapFetch } from '../../lib/sapFetch';
 
 const statusVariants: Record<string, 'secondary' | 'success' | 'warning' | 'info'> = {
   Aprobada: 'success',
@@ -1619,7 +1620,7 @@ export function CampanaDetailPage() {
       const { getEndpoints } = await import('../../store/environmentStore');
       const sapDb = (campana.sap_database || 'CIMU') as import('../../store/environmentStore').SapDatabase;
       try {
-        const artResponse = await fetch(getEndpoints(sapDb).articulos);
+        const artResponse = await sapFetch(getEndpoints(sapDb).articulos);
         const artData = await artResponse.json();
         const items = artData.value || artData || [];
         items.forEach((a: { ItemCode: string; U_IMU_OcrCode?: string; U_IMU_cod_sitio?: number; U_IMU_dscSitio?: string }) => {
@@ -1633,7 +1634,7 @@ export function CampanaDetailPage() {
       let resolvedCampana = campana;
       if (!campana.card_code && campana.cuic) {
         try {
-          const cuicResponse = await fetch(getEndpoints(sapDb).cuic);
+          const cuicResponse = await sapFetch(getEndpoints(sapDb).cuic);
           const cuicData = await cuicResponse.json();
           const cuicList: { CUIC?: number; ACA_U_SAPCode?: string }[] = cuicData.value || cuicData || [];
           const match = cuicList.find(c => String(c.CUIC) === String(campana.cuic));

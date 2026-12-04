@@ -8,7 +8,20 @@ export type Environment = SapDatabase;
 // humano en Vercel por proyecto: dev/prod pueden tener URLs distintas sin tocar
 // código). Respaldo = el túnel cloudflared viejo, por si la variable no existe.
 // Nuevo proxy fijo y permanente: https://sap.qeb.mx
-export const SAP_BASE_URL = import.meta.env.VITE_SAP_URL || 'https://sap.qeb.mx';
+// Desde nov-2026 el navegador NO llama a `sap.qeb.mx` directo. Llama al
+// backend de QEB, que reenvia al proxy con la sesion del usuario ya validada
+// (`/api/sap/...`). El proxy no pide ningun token, asi que mientras el
+// navegador lo llamaba de frente, el catalogo de clientes de SAP estaba
+// abierto a cualquiera en internet.
+//
+// Salida de emergencia: VITE_SAP_DIRECTO=true en Vercel vuelve al
+// comportamiento anterior sin tocar codigo.
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/+$/, '');
+const SAP_DIRECTO = import.meta.env.VITE_SAP_DIRECTO === 'true';
+
+export const SAP_BASE_URL = SAP_DIRECTO
+  ? (import.meta.env.VITE_SAP_URL || 'https://sap.qeb.mx')
+  : `${API_BASE}/sap`;
 
 // Configuracion por BD SAP
 const ENDPOINT_CONFIG: Record<SapDatabase, { cuic: string; deliveryNotes: string; series: number }> = {
