@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSocketPruebasColor } from '../../hooks/useSocket';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Loader2, Paintbrush, Search, Send, Trash2, X, Upload, FileImage, ClipboardList, Plus, Users, XCircle, Flag, ChevronRight, ExternalLink, Printer, Download } from 'lucide-react';
@@ -3282,9 +3282,22 @@ function AtenderTareaModal({
                 {avisoSeguimiento.artes.length} artes aprobados — listos para proveedor
               </div>
               <div className="space-y-2">
-                {avisoSeguimiento.artes.map((arte, idx) => (
+                {/* Jos 2026-12-04: en multi-carpeta los artes se agrupan por
+                    carpeta con un sub-header, para que Diseño/asesor vea de
+                    un vistazo qué arte pertenece a qué artículo. */}
+                {[...avisoSeguimiento.artes].sort((a, b) => (a.carpetaId ?? 0) - (b.carpetaId ?? 0)).map((arte, idx, arr) => {
+                  const multiCarpeta = carpetasInfo.length > 1;
+                  const esInicioGrupo = multiCarpeta && (idx === 0 || arr[idx - 1].carpetaId !== arte.carpetaId);
+                  const carpetaDeEste = carpetasInfo.find(c => c.id === arte.carpetaId);
+                  return (
+                  <Fragment key={arte.pruebaColorId ?? idx}>
+                  {esInicioGrupo && carpetaDeEste && (
+                    <div className={`flex items-center gap-1.5 pt-1 first:pt-0 ${isDark ? 'text-emerald-200' : 'text-emerald-800'}`}>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-emerald-500/20' : 'bg-emerald-100'}`}>Carpeta</span>
+                      <span className="text-[11px] font-semibold">{carpetaDeEste.nombre}</span>
+                    </div>
+                  )}
                   <div
-                    key={arte.pruebaColorId ?? idx}
                     className={`rounded-lg p-2.5 border space-y-1.5 ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}
                   >
                     <div className="flex items-start gap-2.5">
@@ -3350,7 +3363,9 @@ function AtenderTareaModal({
                       </div>
                     )}
                   </div>
-                ))}
+                  </Fragment>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -3370,9 +3385,20 @@ function AtenderTareaModal({
                 </div>
               )}
               <div className="space-y-2">
-                {avisoRechazo.artes.map((arte, idx) => (
+                {/* Jos 2026-12-04: agrupar visualmente por carpeta con sub-header. */}
+                {[...avisoRechazo.artes].sort((a, b) => (a.carpetaId ?? 0) - (b.carpetaId ?? 0)).map((arte, idx, arr) => {
+                  const multiCarpeta = carpetasInfo.length > 1;
+                  const esInicioGrupo = multiCarpeta && (idx === 0 || arr[idx - 1].carpetaId !== arte.carpetaId);
+                  const carpetaDeEste = carpetasInfo.find(c => c.id === arte.carpetaId);
+                  return (
+                  <Fragment key={arte.pruebaColorId ?? idx}>
+                  {esInicioGrupo && carpetaDeEste && (
+                    <div className={`flex items-center gap-1.5 pt-1 first:pt-0 ${isDark ? 'text-red-200' : 'text-red-800'}`}>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-red-500/20' : 'bg-red-100'}`}>Carpeta</span>
+                      <span className="text-[11px] font-semibold">{carpetaDeEste.nombre}</span>
+                    </div>
+                  )}
                   <div
-                    key={arte.pruebaColorId ?? idx}
                     className={`rounded-lg p-2.5 border space-y-1.5 ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}
                   >
                     <div className={`flex items-start gap-2.5`}>
@@ -3529,7 +3555,9 @@ function AtenderTareaModal({
                       );
                     })()}
                   </div>
-                ))}
+                  </Fragment>
+                  );
+                })}
               </div>
               {/* Botón global al pie del bloque — un solo envío para los N
                   artes que el asesor abrió. Si es 1 arte queda como el flujo
@@ -3567,20 +3595,26 @@ function AtenderTareaModal({
 
           {/* Plaza / circuito — Jos 2026-10-12: mismo detalle que se ve en el
               header del acordeon del modal padre, para que el revisor sepa de
-              un vistazo donde va la prueba. */}
-          <div className={`rounded-lg border px-3 py-2 flex items-center gap-2 flex-wrap ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
-            <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
-              #{prueba.sc_id}
-            </span>
-            <span className={`text-xs font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
-              {cara?.articulo || 'Circuito'}
-            </span>
-            {cara && (
-              <span className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
-                · {cara.formato || 'Sin formato'} · {cara.plaza || cara.ciudad || cara.estados || 'Sin plaza'}
+              un vistazo donde va la prueba.
+              Jos 2026-12-04: en multi-carpeta este chip es redundante y
+              confuso (duplica una de las carpetas de arriba y aparenta un
+              "articulo sobrante"). Solo lo mostramos cuando NO hay carpetas
+              o hay 1 sola. */}
+          {carpetasInfo.length === 0 && (
+            <div className={`rounded-lg border px-3 py-2 flex items-center gap-2 flex-wrap ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+              <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
+                #{prueba.sc_id}
               </span>
-            )}
-          </div>
+              <span className={`text-xs font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                {cara?.articulo || 'Circuito'}
+              </span>
+              {cara && (
+                <span className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
+                  · {cara.formato || 'Sin formato'} · {cara.plaza || cara.ciudad || cara.estados || 'Sin plaza'}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Preview del arte asociado a la prueba. Click abre lightbox.
               Jos 2026-10-12: usamos tarea.archivo (el arte en el momento de
