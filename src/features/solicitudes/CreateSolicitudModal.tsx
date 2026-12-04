@@ -1577,7 +1577,8 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
 
     // Build list of periods to create caras for (modo masivo: rango catorcena)
     const periodsToCreate: Array<{ catorcenaNum: number; catorcenaYear: number; periodoInicio: string; periodoFin: string }> = [];
-    const isMasivoActivo = tipoPeriodo === 'catorcena' && modoMasivo && newCara.periodoFinCat && newCara.periodoFinCat !== newCara.periodo;
+    // Mensual solo UDC: availablePeriods en mensual son meses completos → una cara por mes.
+    const isMasivoActivo = (tipoPeriodo === 'catorcena' || esUDC) && modoMasivo && newCara.periodoFinCat && newCara.periodoFinCat !== newCara.periodo;
 
     if (isMasivoActivo) {
       // Range mode (catorcena, modo masivo): crear/actualizar una cara por catorcena
@@ -3256,8 +3257,8 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                     <Plus className="h-4 w-4 text-purple-400" />
                     {editingCaraId ? 'Editar Circuito' : 'Agregar Circuito'}
                   </h3>
-                  {/* Toggle Modo Masivo (solo catorcena) */}
-                  {tipoPeriodo === 'catorcena' && (
+                  {/* Toggle Modo Masivo (catorcena; en mensual solo UDC) */}
+                  {(tipoPeriodo === 'catorcena' || esUDC) && (
                     <label className={`flex items-center gap-2 text-xs cursor-pointer select-none ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
                       <span>Modo masivo</span>
                       <button
@@ -3265,8 +3266,16 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                         onClick={() => {
                           const next = !modoMasivo;
                           setModoMasivo(next);
-                          // Al apagar, limpiar el cat fin
-                          if (!next) setNewCara({ ...newCara, periodoFinCat: '' });
+                          // Al apagar, limpiar el cat fin. En mensual (UDC) el rango usa
+                          // meses COMPLETOS: regresar las fechas al mes del inicio.
+                          const mes = tipoPeriodo === 'mensual'
+                            ? availablePeriods.find(p => `${p.a_o}-${p.numero_catorcena}` === newCara.periodo)
+                            : undefined;
+                          setNewCara({
+                            ...newCara,
+                            periodoFinCat: next ? newCara.periodoFinCat : '',
+                            ...(mes ? { periodoInicioCustom: mes.fecha_inicio, periodoFinCustom: mes.fecha_fin } : {}),
+                          });
                         }}
                         className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${modoMasivo ? 'bg-purple-500' : (isDark ? 'bg-zinc-700' : 'bg-gray-300')}`}
                         title="Crea o actualiza varias caras en un rango de catorcenas"
@@ -3604,13 +3613,16 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                   {tipoPeriodo === 'mensual' ? (
                     <>
                       <div>
-                        <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Mes</label>
+                        <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>{esUDC && modoMasivo ? 'Mes inicio' : 'Mes'}</label>
                         <select
                           value={newCara.periodo}
                           onChange={(e) => {
                             const val = e.target.value;
                             const match = availablePeriods.find(p => `${p.a_o}-${p.numero_catorcena}` === val);
-                            setNewCara({ ...newCara, periodo: val, periodoInicioCustom: match?.fecha_inicio || '', periodoFinCustom: match?.fecha_fin || '' });
+                            // Masivo: si el Mes fin quedó antes del nuevo inicio, se limpia
+                            const key = (s: string) => { const [y, m] = s.split('-').map(Number); return y * 100 + m; };
+                            const finValido = !!newCara.periodoFinCat && !!val && key(newCara.periodoFinCat) >= key(val);
+                            setNewCara({ ...newCara, periodo: val, periodoFinCat: finValido ? newCara.periodoFinCat : '', periodoInicioCustom: match?.fecha_inicio || '', periodoFinCustom: match?.fecha_fin || '' });
                           }}
                           disabled={availablePeriods.length === 0}
                           className={`w-full px-2 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-gray-100 border-gray-200 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/50 disabled:opacity-50`}
@@ -3624,6 +3636,32 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                         </select>
                       </div>
                       <div>
+                        {esUDC && modoMasivo ? (
+                          // UDC masivo: rango de meses COMPLETOS (una cara por mes), sin fechas libres
+                          <>
+                            <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Mes fin</label>
+                            <select
+                              value={newCara.periodoFinCat}
+                              onChange={(e) => setNewCara({ ...newCara, periodoFinCat: e.target.value })}
+                              disabled={!newCara.periodo}
+                              className={`w-full px-2 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-gray-100 border-gray-200 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/50 disabled:opacity-50`}
+                            >
+                              <option value="">Solo {newCara.periodo ? MESES[parseInt(newCara.periodo.split('-')[1]) - 1] : 'un mes'}</option>
+                              {availablePeriods
+                                .filter(p => {
+                                  if (!newCara.periodo) return false;
+                                  const [yStr, mStr] = newCara.periodo.split('-');
+                                  return (p.a_o * 100 + p.numero_catorcena) >= (parseInt(yStr) * 100 + parseInt(mStr));
+                                })
+                                .map(p => (
+                                  <option key={`${p.a_o}-${p.numero_catorcena}-fin`} value={`${p.a_o}-${p.numero_catorcena}`}>
+                                    {MESES[p.numero_catorcena - 1]} {p.a_o}
+                                  </option>
+                                ))}
+                            </select>
+                          </>
+                        ) : (
+                        <>
                         <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Fecha Inicio</label>
                         <input
                           type="date"
@@ -3634,8 +3672,12 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                           max={newCara.periodoFinCustom || (availablePeriods.length > 0 ? availablePeriods[availablePeriods.length - 1].fecha_fin : undefined)}
                           className={`w-full px-2 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-gray-100 border-gray-200 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/50 disabled:opacity-50`}
                         />
+                        </>
+                        )}
                       </div>
                       <div>
+                        {!(esUDC && modoMasivo) && (
+                        <>
                         <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Fecha Fin</label>
                         <input
                           type="date"
@@ -3646,6 +3688,8 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                           max={availablePeriods.length > 0 ? availablePeriods[availablePeriods.length - 1].fecha_fin : undefined}
                           className={`w-full px-2 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-gray-100 border-gray-200 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/50 disabled:opacity-50`}
                         />
+                        </>
+                        )}
                       </div>
                     </>
                   ) : (
