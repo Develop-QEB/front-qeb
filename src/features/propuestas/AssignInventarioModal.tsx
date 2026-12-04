@@ -1257,6 +1257,40 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
   // (`sapDbArticulos` cae al ambiente): antes, navegar en ambiente UDC ocultaba
   // el mapa en TODAS las propuestas, no solo en las UDC.
   const esUDC = (((selectedClienteCuic as any)?.sap_database || propuesta?.sap_database || '') as string).toUpperCase() === 'UDC';
+  // Modo masivo (rango → una cara por periodo): solo al AGREGAR circuito.
+  // Catorcena siempre; mensual solo UDC (aeropuerto, todo es mensual).
+  // Con el switch APAGADO no hay Cat. fin: el circuito es de UN periodo
+  // (antes se podía elegir fin ≠ inicio y salía una sola cara de varias catorcenas).
+  const masivoDisponibleP = !editingCaraId && (tipoPeriodo === 'catorcena' || esUDC);
+  const usarRangoP = masivoDisponibleP && modoMasivoP;
+  // Fin = inicio (periodo completo del inicio). Se usa al apagar/prender el switch.
+  const finIgualInicioP = (c: typeof newCara): typeof newCara => {
+    if (!c.catorcena_inicio || !c.anio_inicio) return c;
+    if (tipoPeriodo === 'mensual') {
+      return {
+        ...c,
+        catorcena_fin: c.catorcena_inicio,
+        anio_fin: c.anio_inicio,
+        inicio_periodo: new Date(c.anio_inicio, c.catorcena_inicio - 1, 1).toISOString().split('T')[0],
+        fin_periodo: new Date(c.anio_inicio, c.catorcena_inicio, 0).toISOString().split('T')[0],
+      };
+    }
+    const p = catorcenasData?.data.find(x => x.a_o === c.anio_inicio && x.numero_catorcena === c.catorcena_inicio);
+    return { ...c, catorcena_fin: c.catorcena_inicio, anio_fin: c.anio_inicio, inicio_periodo: p?.fecha_inicio || c.inicio_periodo, fin_periodo: p?.fecha_fin || c.fin_periodo };
+  };
+  // Meses del rango EN VIVO del encabezado (mensual: catorcena* = mes). Igual que
+  // el dropdown "Mes" normal; no se usa propuesta.fecha_* (UTC → mes corrido en MX).
+  const mesesRangoP = (desde?: number): { year: number; month: number }[] => {
+    const out: { year: number; month: number }[] = [];
+    if (!yearInicio || !catorcenaInicio || !yearFin || !catorcenaFin) return out;
+    let y = yearInicio, m = catorcenaInicio;
+    while (y < yearFin || (y === yearFin && m <= catorcenaFin)) {
+      if (!desde || y * 100 + m >= desde) out.push({ year: y, month: m });
+      m++;
+      if (m > 12) { m = 1; y++; }
+    }
+    return out;
+  };
   // Fetch articulos from SAP
   const { data: articulosData, isLoading: articulosLoading } = useQuery({
     queryKey: ['sap-articulos', sapDbArticulos],
@@ -9013,14 +9047,19 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             </label>
                           );
                         })()}
-                        {tipoPeriodo === 'catorcena' && !editingCaraId && (
+                        {masivoDisponibleP && (
                           <label className={`flex items-center gap-2 text-xs cursor-pointer select-none ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
                             <span>Modo masivo</span>
                             <button
                               type="button"
-                              onClick={() => setModoMasivoP(!modoMasivoP)}
+                              onClick={() => {
+                                // Prender o apagar arranca con fin = inicio (periodo completo):
+                                // al apagar no puede quedar un Cat. fin oculto distinto.
+                                setModoMasivoP(!modoMasivoP);
+                                setNewCara(finIgualInicioP(newCara));
+                              }}
                               className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${modoMasivoP ? 'bg-purple-500' : (isDark ? 'bg-zinc-700' : 'bg-gray-300')}`}
-                              title="Crea varias caras en un rango de catorcenas"
+                              title={tipoPeriodo === 'mensual' ? 'Crea varias caras en un rango de meses' : 'Crea varias caras en un rango de catorcenas'}
                             >
                               <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${modoMasivoP ? 'translate-x-4' : 'translate-x-0.5'}`} />
                             </button>
@@ -9214,8 +9253,9 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             </span>
                           )}
                         </label>
-                        {tipoPeriodo === 'mensual' ? (
-                          // Mensual: dropdown Mes + date inputs (Fecha Inicio + Fecha Fin)
+                        {tipoPeriodo === 'mensual' && !usarRangoP ? (
+                          // Mensual: dropdown Mes + date inputs (Fecha Inicio + Fecha Fin).
+                          // UDC con modo masivo ON cae a la rama de abajo (Mes inicio / Mes fin).
                           (() => {
                             const minDate = (yearInicio && catorcenaInicio)
                               ? new Date(yearInicio, catorcenaInicio - 1, 1).toISOString().split('T')[0]
@@ -9360,7 +9400,8 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             );
                           })()
                         ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <>
+                        <div className={`grid grid-cols-1 ${usarRangoP ? 'sm:grid-cols-2' : ''} gap-2`}>
                           {/* Catorcena Inicio */}
                           <select
                             value={newCara.catorcena_inicio && newCara.anio_inicio ? `${newCara.anio_inicio}-${newCara.catorcena_inicio}` : ''}
@@ -9391,7 +9432,8 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                                   let finCat = newCara.catorcena_fin;
                                   let finYear = newCara.anio_fin;
                                   let finPeriodo = newCara.fin_periodo;
-                                  if (!finCat || currentFinVal < newIniVal) {
+                                  // Sin modo masivo: fin SIEMPRE = inicio (un solo periodo).
+                                  if (!usarRangoP || !finCat || currentFinVal < newIniVal) {
                                     finCat = cat;
                                     finYear = year;
                                     finPeriodo = periodIni?.fecha_fin || '';
@@ -9421,21 +9463,10 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             disabled={!canEditResumen}
                             className={`w-full px-3 py-2 ${isDark ? 'bg-zinc-800' : 'bg-gray-50'} border ${isDark ? 'border-zinc-700' : 'border-gray-200'} rounded-lg text-sm ${isDark ? 'text-white' : 'text-gray-900'} focus:outline-none focus:ring-1 focus:ring-purple-500/50 ${(!canEditResumen) ? 'opacity-60 cursor-not-allowed' : ''}`}
                           >
-                            <option value="">{tipoPeriodo === 'mensual' ? 'Mes inicio' : 'Cat. inicio'}</option>
+                            <option value="">{tipoPeriodo === 'mensual' ? 'Mes inicio' : (usarRangoP ? 'Cat. inicio' : 'Catorcena')}</option>
                             {tipoPeriodo === 'mensual' ? (
                               (() => {
-                                const options: { year: number; month: number }[] = [];
-                                if (propuesta.fecha_inicio && propuesta.fecha_fin) {
-                                  const start = new Date(propuesta.fecha_inicio);
-                                  const end = new Date(propuesta.fecha_fin);
-                                  let y = start.getFullYear(), m = start.getMonth() + 1;
-                                  const endY = end.getFullYear(), endM = end.getMonth() + 1;
-                                  while (y < endY || (y === endY && m <= endM)) {
-                                    options.push({ year: y, month: m });
-                                    m++;
-                                    if (m > 12) { m = 1; y++; }
-                                  }
-                                }
+                                const options = mesesRangoP();
                                 return options.map(o => (
                                   <option key={`${o.year}-${o.month}`} value={`${o.year}-${o.month}`}>
                                     {MESES_LABEL[o.month - 1]} {o.year}
@@ -9457,7 +9488,8 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             )}
                           </select>
 
-                          {/* Catorcena/Mes Fin */}
+                          {/* Catorcena/Mes Fin — SOLO con modo masivo ON */}
+                          {usarRangoP && (
                           <select
                             value={newCara.catorcena_fin && newCara.anio_fin ? `${newCara.anio_fin}-${newCara.catorcena_fin}` : ''}
                             onChange={(e) => {
@@ -9489,19 +9521,9 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             <option value="">{tipoPeriodo === 'mensual' ? 'Mes fin' : 'Cat. fin'}</option>
                             {tipoPeriodo === 'mensual' ? (
                               (() => {
-                                const options: { year: number; month: number }[] = [];
-                                if (propuesta.fecha_inicio && propuesta.fecha_fin && newCara.catorcena_inicio && newCara.anio_inicio) {
-                                  const start = new Date(propuesta.fecha_inicio);
-                                  const end = new Date(propuesta.fecha_fin);
-                                  let y = start.getFullYear(), m = start.getMonth() + 1;
-                                  const endY = end.getFullYear(), endM = end.getMonth() + 1;
-                                  const minVal = newCara.anio_inicio * 100 + newCara.catorcena_inicio;
-                                  while (y < endY || (y === endY && m <= endM)) {
-                                    if (y * 100 + m >= minVal) options.push({ year: y, month: m });
-                                    m++;
-                                    if (m > 12) { m = 1; y++; }
-                                  }
-                                }
+                                const options = (newCara.catorcena_inicio && newCara.anio_inicio)
+                                  ? mesesRangoP(newCara.anio_inicio * 100 + newCara.catorcena_inicio)
+                                  : [];
                                 return options.map(o => (
                                   <option key={`${o.year}-${o.month}`} value={`${o.year}-${o.month}`}>
                                     {MESES_LABEL[o.month - 1]} {o.year}
@@ -9523,7 +9545,23 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                                 ))
                             )}
                           </select>
+                          )}
                         </div>
+                        {/* UDC masivo (mensual): cada mes completo; la franja horaria
+                            (solo digital) se aplica igual a todas las caras del rango. */}
+                        {tipoPeriodo === 'mensual' && newCara.tipo === 'Digital' && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-1.5">
+                            <div>
+                              <label className={`text-[10px] ${isDark ? 'text-zinc-600' : 'text-gray-400'} block mb-1`}>Hora inicio</label>
+                              <TimeInput value={newCara.hora_inicio} onChange={(val) => { if (!canEditResumen) return; setNewCara({ ...newCara, hora_inicio: val }); }} disabled={!canEditResumen} isDark={isDark} ariaLabel="Hora inicio" />
+                            </div>
+                            <div>
+                              <label className={`text-[10px] ${isDark ? 'text-zinc-600' : 'text-gray-400'} block mb-1`}>Hora fin</label>
+                              <TimeInput value={newCara.hora_fin} onChange={(val) => { if (!canEditResumen) return; setNewCara({ ...newCara, hora_fin: val }); }} disabled={!canEditResumen} isDark={isDark} ariaLabel="Hora fin" />
+                            </div>
+                          </div>
+                        )}
+                        </>
                         )}
                       </div>
                     </div>
@@ -9791,13 +9829,32 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                       </button>
                       <button
                         onClick={async () => {
-                          // Modo masivo (catorcena): crear/actualizar varias caras (una por catorcena del rango)
-                          const isMasivoActivo = tipoPeriodo === 'catorcena' && modoMasivoP
+                          // Modo masivo: crear varias caras (una por catorcena —o por mes en UDC— del rango)
+                          const isMasivoActivo = usarRangoP
                             && newCara.catorcena_inicio && newCara.anio_inicio
                             && newCara.catorcena_fin && newCara.anio_fin
                             && (newCara.anio_inicio * 100 + newCara.catorcena_inicio) !== (newCara.anio_fin * 100 + newCara.catorcena_fin);
                           if (!isMasivoActivo) {
                             await handleSaveCara();
+                            return;
+                          }
+                          // UDC (mensual): iterar meses completos del rango
+                          if (tipoPeriodo === 'mensual') {
+                            const ini = newCara.anio_inicio! * 100 + newCara.catorcena_inicio!;
+                            const fin = newCara.anio_fin! * 100 + newCara.catorcena_fin!;
+                            const meses = mesesRangoP(ini).filter(o => o.year * 100 + o.month <= fin);
+                            if (meses.length === 0) {
+                              await handleSaveCara();
+                              return;
+                            }
+                            for (const o of meses) {
+                              await handleSaveCara({
+                                catorcena: o.month,
+                                anio: o.year,
+                                inicio_periodo: new Date(o.year, o.month - 1, 1).toISOString().split('T')[0],
+                                fin_periodo: new Date(o.year, o.month, 0).toISOString().split('T')[0],
+                              });
+                            }
                             return;
                           }
                           // Iterar catorcenas del rango
@@ -9823,7 +9880,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                         }}
                         className="px-4 py-2 bg-purple-500 text-white rounded-lg text-sm hover:bg-purple-600 transition-colors"
                       >
-                        {editingCaraId ? 'Actualizar' : 'Agregar'}{modoMasivoP && newCara.catorcena_inicio !== newCara.catorcena_fin ? ' (rango)' : ''}
+                        {editingCaraId ? 'Actualizar' : 'Agregar'}{usarRangoP && ((newCara.anio_inicio || 0) * 100 + (newCara.catorcena_inicio || 0)) !== ((newCara.anio_fin || 0) * 100 + (newCara.catorcena_fin || 0)) ? ' (rango)' : ''}
                       </button>
                     </div>
                   </div>
