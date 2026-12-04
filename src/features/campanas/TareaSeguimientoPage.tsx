@@ -13957,8 +13957,14 @@ function CreateTaskModal({
       (payload as any).num_impresiones = totalImpresiones;
       // #243 Guia PDF del proveedor va en evidencia.guia_pdf; el modal de
       // Recepción ya la lee desde ahí (ver guiaPdfUrl memo arriba).
+      // Jos 2026-12-01 (Asana #1219988146956092): marcador explícito para
+      // que el back marque arte_aprobado='Aprobado' transaccionalmente con
+      // la creación de la Recepción. Sin este flag, las reservas quedaban
+      // ancladas en el tab "Sin revisar" aunque el flujo avanzara a
+      // recepción/instalación (bug del 30-nov con fix post-mutation frágil).
       const evidenciaCI: Record<string, unknown> = {
         tipo: 'recepcion_normal',
+        origen: 'cliente_imprime',
         impresiones,
       };
       if (guiaPdfUrl) evidenciaCI.guia_pdf = guiaPdfUrl;
