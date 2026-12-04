@@ -2718,38 +2718,58 @@ function AtenderTareaModal({
   const esRecepcion = tarea.tipo === 'Recepción';
   const esRevisionAnticipada = prueba.tipo === 'revision_anticipada';
 
-  // Jos 2026-12-01 (Fase 5): si la tarea pertenece a una carpeta
-  // (multi-carpeta), extraer su info del contenido para mostrar un bloque
-  // informativo arriba: nombre articulo + enlace cliente (readonly) + enlace
-  // interno. En Seguimiento muestra ambos; en Corrección y Recepción/
-  // Impresión solo el interno (el cliente queda atrás en el flujo según el
-  // acuerdo con Jos).
-  const carpetaInfo = useMemo((): {
+  // Jos 2026-12-04: la tarea batch ya no se parte por carpeta — una sola
+  // tarea Seguimiento/Corrección puede abarcar N carpetas. Leemos
+  // contenido.carpetas[] (nuevo) y mantenemos el fallback a carpetaId/
+  // carpetaNombre (singular, tareas viejas con 1 sola carpeta).
+  type CarpetaInfo = {
     id: number;
     nombre: string;
     enlaceCliente: string | null;
     enlaceInterno: string | null;
-  } | null => {
-    if (!tarea.contenido) return null;
+  };
+  const carpetasInfo = useMemo((): CarpetaInfo[] => {
+    if (!tarea.contenido) return [];
     try {
       const c = JSON.parse(tarea.contenido) as {
+        carpetas?: Array<{
+          id?: number;
+          nombre?: string;
+          enlaceCliente?: string | null;
+          enlaceInterno?: string | null;
+        }>;
         carpetaId?: number;
         carpetaNombre?: string;
         enlaceCliente?: string | null;
         enlaceInterno?: string | null;
       };
-      if (!c.carpetaId || !c.carpetaNombre) return null;
-      return {
-        id: c.carpetaId,
-        nombre: c.carpetaNombre,
-        enlaceCliente: c.enlaceCliente ?? null,
-        enlaceInterno: c.enlaceInterno ?? null,
-      };
-    } catch { return null; }
+      if (Array.isArray(c.carpetas) && c.carpetas.length > 0) {
+        return c.carpetas
+          .filter(x => typeof x.id === 'number' && typeof x.nombre === 'string')
+          .map(x => ({
+            id: x.id as number,
+            nombre: x.nombre as string,
+            enlaceCliente: x.enlaceCliente ?? null,
+            enlaceInterno: x.enlaceInterno ?? null,
+          }));
+      }
+      // Legacy singular
+      if (typeof c.carpetaId === 'number' && typeof c.carpetaNombre === 'string') {
+        return [{
+          id: c.carpetaId,
+          nombre: c.carpetaNombre,
+          enlaceCliente: c.enlaceCliente ?? null,
+          enlaceInterno: c.enlaceInterno ?? null,
+        }];
+      }
+      return [];
+    } catch { return []; }
   }, [tarea.contenido]);
+  // Alias singular para los sitios del render que esperan una sola carpeta.
+  const carpetaInfo = carpetasInfo.length > 0 ? carpetasInfo[0] : null;
   // Jos 2026-12-01: en Impresion/Recepcion NO mostrar enlace cliente (queda
   // atrás en revisión). En Seguimiento y Corrección sí se muestra el cliente.
-  const mostrarEnlaceCliente = !!carpetaInfo && (esSeguimiento || tarea.tipo === 'Corrección');
+  const mostrarEnlaceCliente = carpetasInfo.length > 0 && (esSeguimiento || tarea.tipo === 'Corrección');
   // Jos 2026-11-27: la tarea Corrección queda SOLO LECTURA cuando ya fue
   // atendida (asesor ya reenvió y nueva Revisión creada). Antes el modal
   // seguía mostrando el form "Subir nueva versión" aunque la tarea estaba
@@ -2773,6 +2793,7 @@ function AtenderTareaModal({
     nombreArte: string | null;
     scId: number | null;
     arte: string | null;
+    carpetaId: number | null;
     motivo: string;
     archivoAdjunto: string | null;
     enlaceAdjunto: string | null;
@@ -2786,6 +2807,7 @@ function AtenderTareaModal({
     version: number | null;
     nombreArte: string | null;
     arte: string | null;
+    carpetaId: number | null;
     motivoAprobacion: string | null;
     aprobacionArchivo: string | null;
     aprobacionEnlace: string | null;
@@ -2801,6 +2823,7 @@ function AtenderTareaModal({
           version?: number;
           nombreArte?: string | null;
           arte?: string | null;
+          carpetaId?: number | null;
           motivoAprobacion?: string | null;
           aprobacionArchivo?: string | null;
           aprobacionEnlace?: string | null;
@@ -2814,6 +2837,7 @@ function AtenderTareaModal({
           version: a.version ?? null,
           nombreArte: a.nombreArte ?? null,
           arte: a.arte ?? null,
+          carpetaId: a.carpetaId ?? null,
           motivoAprobacion: a.motivoAprobacion ?? null,
           aprobacionArchivo: a.aprobacionArchivo ?? null,
           aprobacionEnlace: a.aprobacionEnlace ?? null,
@@ -2843,6 +2867,7 @@ function AtenderTareaModal({
           scId?: number;
           nombreArte?: string | null;
           arte?: string | null;
+          carpetaId?: number | null;
           motivoRechazo?: string | null;
           archivoAdjunto?: string | null;
           enlaceAdjunto?: string | null;
@@ -2859,6 +2884,7 @@ function AtenderTareaModal({
             nombreArte: a.nombreArte ?? null,
             scId: a.scId ?? c.scId ?? null,
             arte: a.arte ?? null,
+            carpetaId: a.carpetaId ?? null,
             motivo: a.motivoRechazo || '',
             archivoAdjunto: a.archivoAdjunto || null,
             enlaceAdjunto: a.enlaceAdjunto || null,
@@ -2874,6 +2900,7 @@ function AtenderTareaModal({
           nombreArte: null,
           scId: c.scId ?? null,
           arte: null,
+          carpetaId: null,
           motivo: c.motivoRechazo || '',
           archivoAdjunto: c.archivoAdjunto || null,
           enlaceAdjunto: c.enlaceAdjunto || null,
@@ -3173,73 +3200,75 @@ function AtenderTareaModal({
 
         {/* Body (scrolleable para que crezca sin desbordar) */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {/* Jos 2026-12-01 (Fase 5): bloque informativo de la carpeta cuando
-              la tarea viene del flujo multi-carpeta (Seguimiento, Corrección,
-              Impresión, Recepción). Muestra nombre artículo + enlaces. El
-              enlace cliente solo aparece en Seguimiento y Corrección; el
-              interno aparece en los 4. */}
-          {carpetaInfo && (
-            <div className={`rounded-lg border p-3 space-y-1.5 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
-              <div className="flex items-center gap-2 flex-wrap justify-between">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>Carpeta</span>
-                  <span className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{carpetaInfo.nombre}</span>
-                </div>
-                {/* Jos 2026-12-01 (Fase 7): bajar ZIP con los artes que esta
-                    tarea gestiona de la carpeta. Para Seguimiento/Corrección
-                    usamos los artes del aviso respectivo; para Impresión/
-                    Recepción usamos solo el arte de la prueba principal. */}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const artes: Array<{ id?: number; archivo: string; nombre_arte: string | null; version?: number | null }> = [];
-                    if (avisoSeguimiento && avisoSeguimiento.artes.length > 0) {
-                      for (const a of avisoSeguimiento.artes) {
-                        if (a.arte) artes.push({ id: a.pruebaColorId ?? undefined, archivo: a.arte, nombre_arte: a.nombreArte, version: a.version });
-                      }
-                    } else if (avisoRechazo && avisoRechazo.artes.length > 0) {
-                      for (const a of avisoRechazo.artes) {
-                        if (a.arte) artes.push({ id: a.pruebaColorId ?? undefined, archivo: a.arte, nombre_arte: a.nombreArte, version: a.version });
-                      }
-                    } else if (prueba.archivo) {
-                      artes.push({ id: prueba.id, archivo: prueba.archivo, nombre_arte: prueba.nombre_arte, version: prueba.version });
-                    }
-                    try {
-                      await pruebasColorService.descargarArtesDeCarpeta(carpetaInfo.nombre, artes);
-                    } catch (e) {
-                      alert(e instanceof Error ? e.message : 'Error al descargar ZIP');
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
-                  title="Descargar ZIP con los artes de la carpeta"
-                >
-                  <Download className="h-3 w-3" /> Descargar carpeta
-                </button>
-              </div>
-              <div className="grid grid-cols-1 gap-1 text-[11px]">
-                {mostrarEnlaceCliente && (
-                  <div>
-                    <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Cliente:</span>
-                    {carpetaInfo.enlaceCliente ? (
-                      <a href={carpetaInfo.enlaceCliente} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={carpetaInfo.enlaceCliente}>
-                        {carpetaInfo.enlaceCliente}
-                      </a>
-                    ) : (
-                      <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace del cliente)</span>
-                    )}
+          {/* Jos 2026-12-04: bloque de carpetas. Una tarea batch puede
+              abarcar N carpetas (artículos distintos). Renderizamos una card
+              por cada carpeta con su nombre + enlaces + botón de descarga.
+              El botón descarga filtra los artes por carpetaId. Para tareas
+              de Impresión/Recepción (que solo gestionan 1 arte principal) el
+              botón baja ese arte asignado a la carpeta correspondiente. */}
+          {carpetasInfo.length > 0 && (
+            <div className="space-y-2">
+              {carpetasInfo.map(c => (
+                <div key={c.id} className={`rounded-lg border p-3 space-y-1.5 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+                  <div className="flex items-center gap-2 flex-wrap justify-between">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>Carpeta</span>
+                      <span className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{c.nombre}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const artes: Array<{ id?: number; archivo: string; nombre_arte: string | null; version?: number | null }> = [];
+                        if (avisoSeguimiento && avisoSeguimiento.artes.length > 0) {
+                          for (const a of avisoSeguimiento.artes) {
+                            if (a.arte && a.carpetaId === c.id) artes.push({ id: a.pruebaColorId ?? undefined, archivo: a.arte, nombre_arte: a.nombreArte, version: a.version });
+                          }
+                        } else if (avisoRechazo && avisoRechazo.artes.length > 0) {
+                          for (const a of avisoRechazo.artes) {
+                            if (a.arte && a.carpetaId === c.id) artes.push({ id: a.pruebaColorId ?? undefined, archivo: a.arte, nombre_arte: a.nombreArte, version: a.version });
+                          }
+                        } else if (prueba.archivo) {
+                          artes.push({ id: prueba.id, archivo: prueba.archivo, nombre_arte: prueba.nombre_arte, version: prueba.version });
+                        }
+                        if (artes.length === 0) { alert('No hay artes en esta carpeta para descargar.'); return; }
+                        try {
+                          await pruebasColorService.descargarArtesDeCarpeta(c.nombre, artes);
+                        } catch (e) {
+                          alert(e instanceof Error ? e.message : 'Error al descargar ZIP');
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                      title="Descargar ZIP con los artes de la carpeta"
+                    >
+                      <Download className="h-3 w-3" /> Descargar carpeta
+                    </button>
                   </div>
-                )}
-                <div>
-                  <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Interno:</span>
-                  {carpetaInfo.enlaceInterno ? (
-                    <a href={carpetaInfo.enlaceInterno} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={carpetaInfo.enlaceInterno}>
-                      {carpetaInfo.enlaceInterno}
-                    </a>
-                  ) : (
-                    <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace interno)</span>
-                  )}
+                  <div className="grid grid-cols-1 gap-1 text-[11px]">
+                    {mostrarEnlaceCliente && (
+                      <div>
+                        <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Cliente:</span>
+                        {c.enlaceCliente ? (
+                          <a href={c.enlaceCliente} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceCliente}>
+                            {c.enlaceCliente}
+                          </a>
+                        ) : (
+                          <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace del cliente)</span>
+                        )}
+                      </div>
+                    )}
+                    <div>
+                      <span className={`text-[10px] uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Interno:</span>
+                      {c.enlaceInterno ? (
+                        <a href={c.enlaceInterno} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[400px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceInterno}>
+                          {c.enlaceInterno}
+                        </a>
+                      ) : (
+                        <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace interno)</span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              ))}
             </div>
           )}
 
