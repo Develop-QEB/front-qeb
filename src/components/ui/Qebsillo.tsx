@@ -204,7 +204,7 @@ export function QEBooh() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const isDark = useThemeStore(s => s.theme === 'dark');
 
   const activeModal = useModalStore((s) => s.activeModal);
@@ -227,6 +227,16 @@ export function QEBooh() {
 
   useEffect(() => { scrollToBottom(); }, [messages, scrollToBottom]);
   useEffect(() => { if (isOpen && inputRef.current) inputRef.current.focus(); }, [isOpen]);
+
+  // El campo crece con el texto (hasta ~8 renglones; después hace scroll) y vuelve a
+  // un renglón al enviar. Ajuste directo al DOM: la altura depende del contenido real.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
+    el.style.overflowY = el.scrollHeight > 176 ? 'auto' : 'hidden';
+  }, [input, isOpen]);
 
   const handleNavigate = (route: string) => { navigate(route); closeChat(); };
 
@@ -416,13 +426,14 @@ export function QEBooh() {
           </div>
 
           {/* Input */}
-          <div className={`flex items-center gap-2 p-3 border-t flex-shrink-0 ${
+          <div className={`flex items-end gap-2 p-3 border-t flex-shrink-0 ${
             isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-gray-200 bg-gray-50'
           }`}>
-            <input ref={inputRef} type="text" value={input}
+            <textarea ref={inputRef} rows={1} value={input}
               onChange={(e) => setInput(e.target.value)} onKeyDown={handleKeyDown}
               placeholder="Escribe tu pregunta..." disabled={isLoading}
-              className={`flex-1 px-3 py-2 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/50 disabled:opacity-50 ${
+              title="Enter para enviar, Shift+Enter para salto de línea"
+              className={`flex-1 px-3 py-2 rounded-xl text-sm leading-5 resize-none focus:outline-none focus:ring-2 focus:ring-purple-500/50 disabled:opacity-50 ${
                 isDark ? 'bg-zinc-800 text-white placeholder:text-zinc-500 border border-zinc-700' : 'bg-white text-gray-900 placeholder:text-gray-400 border border-gray-300'
               }`} />
             <button onClick={() => handleSend()} disabled={!input.trim() || isLoading}
