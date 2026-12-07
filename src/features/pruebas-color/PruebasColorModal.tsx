@@ -4591,8 +4591,11 @@ function AtenderTareaModal({
 
           {/* Jos 2026-11-12: número de impresiones visible en Impresión Y
               Recepción (al crear la Recepción se arrastra el número de la
-              Impresión para que Operaciones vea cuántas debe recibir). */}
-          {(esImpresion || esRecepcion) && tarea.num_impresiones != null && (
+              Impresión para que Operaciones vea cuántas debe recibir).
+              Jos 2026-12-07: ocultar el total cuando hay avisoImpresion
+              multi-arte — ahi cada arte ya muestra su propio # de
+              impresiones y el total global es redundante. */}
+          {(esImpresion || esRecepcion) && tarea.num_impresiones != null && !avisoImpresion && (
             <div className={`rounded-md px-3 py-2 border flex items-center gap-2 ${isDark ? 'bg-indigo-500/10 border-indigo-500/30 text-indigo-100' : 'bg-indigo-50 border-indigo-200 text-indigo-900'}`}>
               <Printer className={`h-4 w-4 ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`} />
               <div className="flex-1">
