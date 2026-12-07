@@ -136,6 +136,9 @@ export interface TareaAsociadaPruebaColor {
   campania_id?: number | null;
   id_responsable?: number | null;
   id_asignado?: string | null;
+  // Jos 2026-12-07: ids_reservas trae los circuitos cubiertos por la tarea
+  // (CSV). Se hereda al crear la Recepción desde una Impresión multi-arte.
+  ids_reservas?: string | null;
 }
 
 export type AccionResolverTarea = 'aprobar' | 'rechazar' | 'finalizar';
