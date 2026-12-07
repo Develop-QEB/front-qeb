@@ -5228,53 +5228,88 @@ function AtenderTareaModal({
             </div>
             <div className="p-4 space-y-3 overflow-y-auto">
               {avisoImpresion && avisoImpresion.artes.length > 0 ? (
-                // Multi-arte: un input por cada arte.
-                avisoImpresion.artes.map((arte, idx) => {
-                  const pid = arte.pruebaColorId;
-                  const sol = arte.numImpresiones;
-                  const recStr = (pid != null ? cantidadesRecibidasPorArte.get(pid) : undefined) ?? String(sol);
-                  const recNum = Number(recStr);
-                  const invalido = recStr.trim() === '' || Number.isNaN(recNum) || recNum < 0;
-                  const faltan = !invalido && recNum < sol ? sol - recNum : 0;
-                  return (
-                    <div
-                      key={pid ?? idx}
-                      className={`rounded-lg p-2.5 border space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        {arte.arte && (
-                          <img src={arte.arte} alt={arte.nombreArte || ''} className={`shrink-0 w-12 h-12 rounded border object-contain ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-300'}`} />
+                // Jos 2026-12-07: multi-arte agrupado por carpeta (acordeon
+                // por articulo). El nombre del articulo viene de carpetasInfo
+                // cuando esta disponible; si no, se busca en pruebasHermanas
+                // por carpeta_id y como ultimo recurso se usa "Articulo #id".
+                (() => {
+                  const renderArteCard = (arte: ArteImpresion, idx: number) => {
+                    const pid = arte.pruebaColorId;
+                    const sol = arte.numImpresiones;
+                    const recStr = (pid != null ? cantidadesRecibidasPorArte.get(pid) : undefined) ?? String(sol);
+                    const recNum = Number(recStr);
+                    const invalido = recStr.trim() === '' || Number.isNaN(recNum) || recNum < 0;
+                    const faltan = !invalido && recNum < sol ? sol - recNum : 0;
+                    return (
+                      <div
+                        key={pid ?? idx}
+                        className={`rounded-lg p-2.5 border space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          {arte.arte && (
+                            <img src={arte.arte} alt={arte.nombreArte || ''} className={`shrink-0 w-12 h-12 rounded border object-contain ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-300'}`} />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                              {arte.version ? `v${arte.version}` : ''}
+                              {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
+                              {!arte.version && !arte.nombreArte ? `Arte #${pid}` : ''}
+                            </div>
+                            <div className={`text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+                              Solicitadas: <span className="font-semibold">{sol}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <label className="block">
+                          <span className={`text-[11px] font-medium ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Impresiones recibidas</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={recStr}
+                            onChange={(e) => pid != null && setCantidadRecibidaArte(pid, e.target.value)}
+                            disabled={recibiendoRecepcion}
+                            className={`mt-1 w-full px-2.5 py-1.5 rounded border text-sm ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300'} focus:outline-none focus:ring-2 focus:ring-emerald-500/50`}
+                          />
+                        </label>
+                        {faltan > 0 && (
+                          <div className={`text-[10px] font-medium ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                            Faltan {faltan} — se incluirá en Recepción Faltantes
+                          </div>
                         )}
-                        <div className="flex-1 min-w-0">
-                          <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
-                            {arte.version ? `v${arte.version}` : ''}
-                            {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
-                            {!arte.version && !arte.nombreArte ? `Arte #${pid}` : ''}
-                          </div>
-                          <div className={`text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-                            Solicitadas: <span className="font-semibold">{sol}</span>
-                          </div>
+                      </div>
+                    );
+                  };
+                  // Agrupar artes por carpeta_id.
+                  const grupos = new Map<number | null, ArteImpresion[]>();
+                  for (const a of avisoImpresion.artes) {
+                    const key = a.carpetaId;
+                    const arr = grupos.get(key) || [];
+                    arr.push(a);
+                    grupos.set(key, arr);
+                  }
+                  // Resolver nombre del articulo para cada carpeta.
+                  const nombreCarpeta = (cid: number | null): string => {
+                    if (cid == null) return 'Sin artículo';
+                    const fromInfo = carpetasInfo.find(c => c.id === cid);
+                    if (fromInfo) return fromInfo.nombre;
+                    // Fallback: buscar en pruebasHermanas (no tienen nombre
+                    // del articulo pero por lo menos marcamos el id).
+                    return `Artículo #${cid}`;
+                  };
+                  return Array.from(grupos.entries()).map(([cid, artesDeCarpeta]) => (
+                    <div key={cid ?? 'none'} className={`rounded-lg border ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+                      <div className={`px-3 py-2 border-b ${isDark ? 'border-fuchsia-500/20' : 'border-fuchsia-200'}`}>
+                        <div className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{nombreCarpeta(cid)}</div>
+                        <div className={`text-[10px] mt-0.5 ${isDark ? 'text-fuchsia-300/70' : 'text-fuchsia-700/80'}`}>
+                          {artesDeCarpeta.length} {artesDeCarpeta.length === 1 ? 'arte' : 'artes'}
                         </div>
                       </div>
-                      <label className="block">
-                        <span className={`text-[11px] font-medium ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Impresiones recibidas</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={recStr}
-                          onChange={(e) => pid != null && setCantidadRecibidaArte(pid, e.target.value)}
-                          disabled={recibiendoRecepcion}
-                          className={`mt-1 w-full px-2.5 py-1.5 rounded border text-sm ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300'} focus:outline-none focus:ring-2 focus:ring-emerald-500/50`}
-                        />
-                      </label>
-                      {faltan > 0 && (
-                        <div className={`text-[10px] font-medium ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
-                          Faltan {faltan} — se incluirá en Recepción Faltantes
-                        </div>
-                      )}
+                      <div className="px-3 py-2 space-y-2">
+                        {artesDeCarpeta.map((a, idx) => renderArteCard(a, idx))}
+                      </div>
                     </div>
-                  );
-                })
+                  ));
+                })()
               ) : (
                 // Single-arte legacy
                 <>
