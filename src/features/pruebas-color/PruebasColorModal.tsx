@@ -3179,6 +3179,231 @@ function AtenderTareaModal({
   // vieja rechazada queda como registro historico y no es editable.
   const puedeReenviar = esRechazada && esRevision && prueba.estatus === 'rechazada' && esUltimaRevision && puedeCrear;
 
+  // Jos 2026-12-07: funciones helper para renderizar cada card de arte.
+  // Se declaran como closures para acceder a isDark / setLightboxArteBatch /
+  // reenvioForms / etc. sin pasarlos como props. Se usan DENTRO de cada
+  // acordeon (card de carpeta) para que los artes queden junto a su
+  // articulo, y tambien en el flujo legacy (single-carpeta / sin carpeta).
+  const renderArteSeguimientoCard = (arte: ArteSeguimiento, key: React.Key) => (
+    <div
+      key={key}
+      className={`rounded-lg p-2.5 border space-y-1.5 ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}
+    >
+      <div className="flex items-start gap-2.5">
+        {arte.arte && (
+          <button
+            type="button"
+            onClick={() => setLightboxArteBatch({
+              url: arte.arte!,
+              label: `${arte.version ? `v${arte.version}` : ''}${arte.nombreArte ? ` · ${arte.nombreArte}` : ''}`.trim() || `Arte #${arte.pruebaColorId}`,
+            })}
+            className={`relative shrink-0 w-20 h-20 rounded-md overflow-hidden border transition-all group ${isDark ? 'border-zinc-700 bg-zinc-800 hover:border-emerald-500/60' : 'border-gray-300 bg-gray-50 hover:border-emerald-400'}`}
+            title="Click para ver en grande"
+          >
+            <img src={arte.arte} alt={arte.nombreArte || ''} className="w-full h-full object-contain" />
+            <div className={`absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity ${isDark ? 'bg-black/50' : 'bg-black/40'}`}>
+              <Search className="h-4 w-4 text-white" />
+            </div>
+          </button>
+        )}
+        <div className={`text-[11px] font-semibold flex-1 min-w-0 ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span>
+              {arte.version ? `v${arte.version}` : ''}
+              {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
+              {!arte.version && !arte.nombreArte ? `Arte #${arte.pruebaColorId}` : ''}
+            </span>
+            {arte.arte && (
+              <button
+                type="button"
+                onClick={() => setLightboxArteBatch({
+                  url: arte.arte!,
+                  label: `${arte.version ? `v${arte.version}` : ''}${arte.nombreArte ? ` · ${arte.nombreArte}` : ''}`.trim() || `Arte #${arte.pruebaColorId}`,
+                })}
+                className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-emerald-500/50 text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20' : 'border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'}`}
+              >
+                <Search className="h-3 w-3" /> Ver arte
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {arte.motivoAprobacion && (
+        <div>
+          <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>Nota de aprobación</div>
+          <div className={`text-sm whitespace-pre-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>{arte.motivoAprobacion}</div>
+        </div>
+      )}
+      {(arte.aprobacionArchivo || arte.aprobacionEnlace) && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {arte.aprobacionArchivo && (
+            <a href={arte.aprobacionArchivo} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded border ${isDark ? 'text-emerald-200 border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20' : 'text-emerald-800 border-emerald-300 bg-emerald-50 hover:bg-emerald-100'}`}>
+              <FileImage className="h-3 w-3" /> Ver archivo
+            </a>
+          )}
+          {arte.aprobacionEnlace && (
+            <a href={arte.aprobacionEnlace} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded border ${isDark ? 'text-cyan-200 border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20' : 'text-cyan-800 border-cyan-300 bg-cyan-50 hover:bg-cyan-100'}`}>
+              <ExternalLink className="h-3 w-3" /> Abrir link
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderArteRechazoCard = (arte: ArteRechazado, key: React.Key) => (
+    <div
+      key={key}
+      className={`rounded-lg p-2.5 border space-y-1.5 ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}
+    >
+      <div className={`flex items-start gap-2.5`}>
+        {arte.arte && (
+          <button
+            type="button"
+            onClick={() => setLightboxArteBatch({
+              url: arte.arte!,
+              label: `${arte.version ? `v${arte.version}` : ''}${arte.nombreArte ? ` · ${arte.nombreArte}` : ''}`.trim() || `Arte #${arte.pruebaColorId}`,
+            })}
+            className={`relative shrink-0 w-20 h-20 rounded-md overflow-hidden border transition-all group ${isDark ? 'border-zinc-700 bg-zinc-800 hover:border-fuchsia-500/60' : 'border-gray-300 bg-gray-50 hover:border-fuchsia-400'}`}
+            title="Click para ver en grande"
+          >
+            <img
+              src={arte.arte}
+              alt={arte.nombreArte || `Arte #${arte.pruebaColorId}`}
+              className="w-full h-full object-contain"
+            />
+            <div className={`absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity ${isDark ? 'bg-black/50' : 'bg-black/40'}`}>
+              <Search className="h-4 w-4 text-white" />
+            </div>
+          </button>
+        )}
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className={`text-[11px] font-semibold flex items-center gap-2 flex-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>
+            <span>
+              {arte.version ? `v${arte.version}` : ''}
+              {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
+              {!arte.version && !arte.nombreArte ? `Arte #${arte.pruebaColorId}` : ''}
+            </span>
+            {arte.arte && (
+              <button
+                type="button"
+                onClick={() => setLightboxArteBatch({
+                  url: arte.arte!,
+                  label: `${arte.version ? `v${arte.version}` : ''}${arte.nombreArte ? ` · ${arte.nombreArte}` : ''}`.trim() || `Arte #${arte.pruebaColorId}`,
+                })}
+                className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border-fuchsia-300 text-fuchsia-700 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
+              >
+                <Search className="h-3 w-3" /> Ver arte
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      {arte.motivo && (
+        <div>
+          <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-red-300' : 'text-red-700'}`}>Motivo del rechazo</div>
+          <div className={`text-sm whitespace-pre-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>{arte.motivo}</div>
+        </div>
+      )}
+      {(arte.archivoAdjunto || arte.enlaceAdjunto) && (
+        <div className="space-y-1">
+          <div className={`text-[10px] uppercase tracking-wide font-semibold ${isDark ? 'text-red-300' : 'text-red-700'}`}>Referencias</div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {arte.archivoAdjunto && (
+              <a href={arte.archivoAdjunto} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded border ${isDark ? 'text-fuchsia-200 border-fuchsia-500/40 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'text-fuchsia-800 border-fuchsia-300 bg-fuchsia-50 hover:bg-fuchsia-100'}`}>
+                <FileImage className="h-3 w-3" /> Ver archivo
+              </a>
+            )}
+            {arte.enlaceAdjunto && (
+              <a href={arte.enlaceAdjunto} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded border ${isDark ? 'text-cyan-200 border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20' : 'text-cyan-800 border-cyan-300 bg-cyan-50 hover:bg-cyan-100'}`}>
+                <ExternalLink className="h-3 w-3" /> Abrir link
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+      {arte.pruebaColorId && !reenvioForms.has(arte.pruebaColorId) && !tareaYaCerrada && (
+        <button
+          onClick={() => openReenvio(arte.pruebaColorId!, arte.nombreArte || '')}
+          className={`mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
+        >
+          <Upload className="h-3.5 w-3.5" /> Subir nueva versión
+        </button>
+      )}
+      {arte.pruebaColorId && reenvioForms.has(arte.pruebaColorId) && (() => {
+        const pid = arte.pruebaColorId!;
+        const f = reenvioForms.get(pid)!;
+        return (
+          <div className={`mt-3 rounded-lg border p-3 space-y-3 ${isDark ? 'bg-zinc-900/70 border-fuchsia-500/40' : 'bg-fuchsia-50/60 border-fuchsia-300'}`}>
+            <div className={`text-xs font-semibold flex items-center justify-between gap-2 ${isDark ? 'text-fuchsia-200' : 'text-fuchsia-800'}`}>
+              <span className="flex items-center gap-1.5">
+                <Upload className="h-3.5 w-3.5" /> Subir nueva versión del arte
+              </span>
+              <button
+                type="button"
+                onClick={() => closeReenvio(pid)}
+                disabled={reenvioGuardando}
+                className={`text-[11px] font-medium ${isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-gray-500 hover:text-gray-700'}`}
+              >
+                Quitar
+              </button>
+            </div>
+            <div>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Nombre del arte</label>
+              <input
+                type="text"
+                value={f.nombre}
+                onChange={(e) => updateReenvio(pid, { nombre: e.target.value })}
+                placeholder={arte.nombreArte || 'Nombre'}
+                disabled={reenvioGuardando}
+                className={`w-full text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo (JPG/PNG/MP4)</label>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
+                disabled={f.subiendo || reenvioGuardando}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) subirReenvioArchivo(pid, file);
+                }}
+                className={`block text-xs ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}
+              />
+              {f.subiendo && (
+                <div className={`text-[11px] mt-1 flex items-center gap-1 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+                  <Loader2 className="h-3 w-3 animate-spin" /> Subiendo…
+                </div>
+              )}
+              {f.archivoNombre && !f.subiendo && (
+                <div className={`text-[11px] mt-1 ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                  Archivo cargado: {f.archivoNombre}
+                </div>
+              )}
+            </div>
+            <div>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>O pega un link (Drive, Dropbox, etc.)</label>
+              <input
+                type="url"
+                value={f.enlace}
+                onChange={(e) => updateReenvio(pid, { enlace: e.target.value })}
+                placeholder="https://..."
+                disabled={reenvioGuardando}
+                className={`w-full text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
+              />
+            </div>
+            {f.error && (
+              <div className={`text-[11px] rounded px-2 py-1.5 ${isDark ? 'bg-red-500/15 text-red-200' : 'bg-red-50 text-red-700'}`}>
+                {f.error}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+    </div>
+  );
+
   return (
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
@@ -3290,6 +3515,42 @@ function AtenderTareaModal({
                           )}
                         </div>
                       </div>
+                      {/* Jos 2026-12-07: Artes del articulo DENTRO del
+                          acordeon. Los enlaces y los artes van juntos; el
+                          bloque global de "N ARTES APROBADOS/RECHAZADOS"
+                          deja de pintar sus cards cuando hay multi-carpeta
+                          (ver abajo). */}
+                      {(() => {
+                        const artesSeg = avisoSeguimiento
+                          ? avisoSeguimiento.artes.filter(a => a.carpetaId === c.id)
+                          : [];
+                        const artesRech = avisoRechazo
+                          ? avisoRechazo.artes.filter(a => a.carpetaId === c.id)
+                          : [];
+                        if (artesSeg.length === 0 && artesRech.length === 0) return null;
+                        return (
+                          <div className="mt-2 space-y-2">
+                            {artesSeg.length > 0 && (
+                              <div className={`rounded-lg border p-2 space-y-2 ${isDark ? 'bg-emerald-500/5 border-emerald-500/30' : 'bg-emerald-50/70 border-emerald-200'}`}>
+                                <div className={`text-[11px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  {artesSeg.length} {artesSeg.length === 1 ? 'arte aprobado' : 'artes aprobados'}
+                                </div>
+                                {artesSeg.map((arte, idx) => renderArteSeguimientoCard(arte, arte.pruebaColorId ?? `s-${c.id}-${idx}`))}
+                              </div>
+                            )}
+                            {artesRech.length > 0 && (
+                              <div className={`rounded-lg border p-2 space-y-2 ${isDark ? 'bg-red-500/5 border-red-500/30' : 'bg-red-50/70 border-red-200'}`}>
+                                <div className={`text-[11px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${isDark ? 'text-red-300' : 'text-red-700'}`}>
+                                  <AlertCircle className="h-3 w-3" />
+                                  {artesRech.length} {artesRech.length === 1 ? 'arte rechazado' : 'artes rechazados'}
+                                </div>
+                                {artesRech.map((arte, idx) => renderArteRechazoCard(arte, arte.pruebaColorId ?? `r-${c.id}-${idx}`))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -3300,8 +3561,11 @@ function AtenderTareaModal({
 
           {/* Jos 2026-11-27: Seguimiento batch — lista de N artes aprobados.
               Al Finalizar la tarea, el back aprueba las N pruebas de una vez
-              (onFinalizarTareaSeguimiento itera pruebaColorIds). */}
-          {avisoSeguimiento && avisoSeguimiento.artes.length > 0 && (
+              (onFinalizarTareaSeguimiento itera pruebaColorIds).
+              Jos 2026-12-07: cuando hay acordeones por articulo este bloque
+              global queda oculto porque los artes ya salen dentro de cada
+              acordeon; asi se evita la duplicacion. */}
+          {carpetasInfo.length === 0 && avisoSeguimiento && avisoSeguimiento.artes.length > 0 && (
             <div className={`rounded-xl p-3 border space-y-3 ${isDark ? 'bg-emerald-500/5 border-emerald-500/30' : 'bg-emerald-50/70 border-emerald-200'}`}>
               <div className={`text-xs font-semibold uppercase tracking-wider flex items-center gap-2 ${isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -3398,7 +3662,11 @@ function AtenderTareaModal({
           {/* Jos 2026-11-27: aviso de arte(s) rechazado(s). Soporta 1 o N artes:
               pinta una card por cada arte con su motivo, referencias y botón
               "Subir nueva versión" propio. */}
-          {avisoRechazo && avisoRechazo.artes.length > 0 && (
+          {/* Jos 2026-12-07: cuando hay acordeones por articulo este bloque
+              global queda oculto porque los artes ya salen dentro de cada
+              acordeon; el aviso "ya atendida" y el boton global de "Guardar
+              y enviar los N artes" se renderizan abajo por separado. */}
+          {carpetasInfo.length === 0 && avisoRechazo && avisoRechazo.artes.length > 0 && (
             <div className={`rounded-xl p-3 border space-y-3 ${isDark ? 'bg-red-500/5 border-red-500/30' : 'bg-red-50/70 border-red-200'}`}>
               <div className={`text-xs font-semibold uppercase tracking-wider flex items-center gap-2 ${isDark ? 'text-red-300' : 'text-red-700'}`}>
                 <AlertCircle className="h-3.5 w-3.5" />
@@ -3592,6 +3860,48 @@ function AtenderTareaModal({
                 const todosListos = listos === openCount;
                 return (
                   <div className={`mt-2 rounded-lg p-2.5 flex flex-col gap-2 border ${isDark ? 'bg-zinc-900/50 border-fuchsia-500/40' : 'bg-white border-fuchsia-300'}`}>
+                    {reenvioMasivoError && (
+                      <div className={`text-[11px] rounded px-2 py-1.5 ${isDark ? 'bg-red-500/15 text-red-200' : 'bg-red-50 text-red-700'}`}>
+                        {reenvioMasivoError}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className={`text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
+                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link cargado.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={confirmarReenvioMasivo}
+                        disabled={reenvioGuardando || !todosListos}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors disabled:opacity-50 ${isDark ? 'bg-fuchsia-500/30 text-fuchsia-100 hover:bg-fuchsia-500/40' : 'bg-fuchsia-500 text-white hover:bg-fuchsia-600'}`}
+                      >
+                        {reenvioGuardando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                        Guardar y enviar {openCount > 1 ? `los ${openCount} artes` : 'a revisión'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Jos 2026-12-07: version multi-carpeta — aviso "ya atendida" +
+              boton global de reenvio. Los artes y su form inline ya salen
+              dentro de cada acordeon; aqui solo queda el disparador global
+              para cerrar todos los reenvios abiertos a la vez. */}
+          {carpetasInfo.length > 0 && avisoRechazo && avisoRechazo.artes.length > 0 && (
+            <div className="space-y-2">
+              {tareaYaCerrada && (
+                <div className={`text-[11px] rounded-md px-2.5 py-2 ${isDark ? 'bg-zinc-900/70 text-zinc-200 border border-zinc-700' : 'bg-white text-gray-700 border border-gray-200'}`}>
+                  Esta corrección ya fue atendida (<span className="font-semibold">{tarea.estatus}</span>). La nueva versión del arte ya se envió a Diseño; para ver el estado actual consulta la tarea de Revisión de artes nueva en el drawer de la prueba.
+                </div>
+              )}
+              {reenvioForms.size > 0 && (() => {
+                const openCount = reenvioForms.size;
+                const listos = Array.from(reenvioForms.values()).filter(f => f.archivoUrl || f.enlace.trim()).length;
+                const todosListos = listos === openCount;
+                return (
+                  <div className={`rounded-lg p-2.5 flex flex-col gap-2 border ${isDark ? 'bg-zinc-900/50 border-fuchsia-500/40' : 'bg-white border-fuchsia-300'}`}>
                     {reenvioMasivoError && (
                       <div className={`text-[11px] rounded px-2 py-1.5 ${isDark ? 'bg-red-500/15 text-red-200' : 'bg-red-50 text-red-700'}`}>
                         {reenvioMasivoError}
