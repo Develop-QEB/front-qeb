@@ -4743,6 +4743,9 @@ function AtenderTareaModal({
           tareaSeguimientoId={esSeguimiento ? tarea.id : null}
           // Jos 2026-12-01 (Fase 6): propagar carpeta a Impresion si viene.
           carpetaInfo={carpetaInfo ? { id: carpetaInfo.id, nombre: carpetaInfo.nombre, enlaceInterno: carpetaInfo.enlaceInterno } : null}
+          // Jos 2026-12-07: en multi-carpeta pasamos todas las carpetas para
+          // que el submodal agrupe los artes por articulo en acordeones.
+          carpetasInfo={carpetasInfo.length > 1 ? carpetasInfo.map(c => ({ id: c.id, nombre: c.nombre, enlaceInterno: c.enlaceInterno })) : undefined}
           isDark={isDark}
           onClose={() => setShowPedidoImpresion(false)}
           onCreated={() => { setShowPedidoImpresion(false); onClose(); }}
@@ -4825,6 +4828,7 @@ function PedidoImpresionSubmodal({
   cara,
   tareaSeguimientoId,
   carpetaInfo,
+  carpetasInfo,
   isDark,
   onClose,
   onCreated,
@@ -4845,6 +4849,11 @@ function PedidoImpresionSubmodal({
   // para que el modal de Impresion/Recepcion muestre el bloque de carpeta.
   // El enlace cliente NO se propaga (queda atrás en el flujo de revisión).
   carpetaInfo?: { id: number; nombre: string; enlaceInterno: string | null } | null;
+  // Jos 2026-12-07: lista de TODAS las carpetas de la tarea batch, cuando
+  // Seguimiento abarca >1 articulo. El submodal agrupa los artes por
+  // carpeta y pinta un acordeon por articulo, en lugar de una lista plana.
+  // Cada tarea Impresion creada lleva la carpeta correcta del arte.
+  carpetasInfo?: Array<{ id: number; nombre: string; enlaceInterno: string | null }>;
   isDark: boolean;
   onClose: () => void;
   onCreated: () => void;
@@ -4887,6 +4896,11 @@ function PedidoImpresionSubmodal({
         const circuitoId = cara?.id || p.sc_id;
         const titulo = `Pedido de impresión - ${p.nombre_arte || `Prueba #${p.id}`}`;
         const descripcion = `Pedido de impresión generado desde Seguimiento Prueba de color #${p.id}.${p.nombre_arte ? ` Arte: ${p.nombre_arte}.` : ''}${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''}`;
+        // Jos 2026-12-07: en multi-carpeta cada arte tiene su propia carpeta
+        // via p.carpeta_id; resolvemos su info para propagarla a la Impresion.
+        const carpetaDelArte = (p.carpeta_id && carpetasInfo)
+          ? carpetasInfo.find(c => c.id === p.carpeta_id) || null
+          : (carpetaInfo || null);
         await campanasService.createTarea(campaniaId, {
           titulo,
           descripcion,
@@ -4903,10 +4917,19 @@ function PedidoImpresionSubmodal({
           // propaga — queda atrás en el flujo de revisión.
           contenido: JSON.stringify({
             pruebaColorId: p.id,
-            ...(carpetaInfo ? {
-              carpetaId: carpetaInfo.id,
-              carpetaNombre: carpetaInfo.nombre,
-              enlaceInterno: carpetaInfo.enlaceInterno,
+            ...(carpetaDelArte ? {
+              // Singular (legacy) — aun lo lee el fallback del modal.
+              carpetaId: carpetaDelArte.id,
+              carpetaNombre: carpetaDelArte.nombre,
+              enlaceInterno: carpetaDelArte.enlaceInterno,
+              // Array (nuevo) — formato preferido para que el modal
+              // pinte el acordeon por articulo tambien en Impresion/Recepcion.
+              carpetas: [{
+                id: carpetaDelArte.id,
+                nombre: carpetaDelArte.nombre,
+                enlaceCliente: null,
+                enlaceInterno: carpetaDelArte.enlaceInterno,
+              }],
             } : {}),
           }),
         });
@@ -4969,51 +4992,94 @@ function PedidoImpresionSubmodal({
               Captura cuántas impresiones pedir para cada arte aprobado. Se crea una tarea Impresión independiente por cada uno.
             </div>
           )}
-          {pruebasAImprimir.map((p) => {
-            const n = cantidadesPorArte.get(p.id) ?? 1;
-            return (
-              <div
-                key={p.id}
-                className={`rounded-lg border p-2.5 space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}
-              >
-                <div className="flex items-start gap-2.5">
-                  {p.archivo && (
-                    <img
-                      src={p.archivo}
-                      alt={p.nombre_arte || ''}
-                      className={`shrink-0 w-14 h-14 rounded border object-contain ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-300'}`}
-                    />
-                  )}
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
-                      v{p.version} · {p.nombre_arte || `Prueba #${p.id}`}
-                    </div>
-                    {(p.archivo || p.enlace_externo) && (
-                      <a
-                        href={p.archivo || p.enlace_externo || '#'}
-                        target="_blank"
-                        rel="noreferrer"
-                        download={p.archivo ? (p.nombre_arte || `arte-prueba-${p.id}`) : undefined}
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-emerald-500/60 text-emerald-100 bg-emerald-500/15 hover:bg-emerald-500/25' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'}`}
-                      >
-                        <Download className="h-3 w-3" /> Descargar arte
-                      </a>
+          {/* Jos 2026-12-07: helper para pintar una card de arte (reutilizado
+              tanto en flujo plano como dentro de los acordeones por carpeta). */}
+          {(() => {
+            const renderArte = (p: PruebaColor) => {
+              const n = cantidadesPorArte.get(p.id) ?? 1;
+              return (
+                <div
+                  key={p.id}
+                  className={`rounded-lg border p-2.5 space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    {p.archivo && (
+                      <img
+                        src={p.archivo}
+                        alt={p.nombre_arte || ''}
+                        className={`shrink-0 w-14 h-14 rounded border object-contain ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-300'}`}
+                      />
                     )}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                        v{p.version} · {p.nombre_arte || `Prueba #${p.id}`}
+                      </div>
+                      {(p.archivo || p.enlace_externo) && (
+                        <a
+                          href={p.archivo || p.enlace_externo || '#'}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={p.archivo ? (p.nombre_arte || `arte-prueba-${p.id}`) : undefined}
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-emerald-500/60 text-emerald-100 bg-emerald-500/15 hover:bg-emerald-500/25' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'}`}
+                        >
+                          <Download className="h-3 w-3" /> Descargar arte
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <label className={`text-[11px] font-semibold ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}># de impresiones *</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={n}
+                      onChange={(e) => setCantidad(p.id, parseInt(e.target.value) || 1)}
+                      className={`mt-1 w-full text-sm rounded-md border px-2.5 py-1.5 outline-none ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100 focus:border-indigo-500/60' : 'bg-white border-gray-300 text-gray-900 focus:border-indigo-400'}`}
+                    />
                   </div>
                 </div>
-                <div>
-                  <label className={`text-[11px] font-semibold ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}># de impresiones *</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={n}
-                    onChange={(e) => setCantidad(p.id, parseInt(e.target.value) || 1)}
-                    className={`mt-1 w-full text-sm rounded-md border px-2.5 py-1.5 outline-none ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100 focus:border-indigo-500/60' : 'bg-white border-gray-300 text-gray-900 focus:border-indigo-400'}`}
-                  />
+              );
+            };
+            // Multi-carpeta: agrupar artes por carpeta y pintar un acordeon
+            // (nombre articulo + enlace interno + sus artes) por cada una.
+            if (carpetasInfo && carpetasInfo.length > 1) {
+              const porCarpeta = new Map<number, PruebaColor[]>();
+              for (const p of pruebasAImprimir) {
+                if (p.carpeta_id == null) continue;
+                const arr = porCarpeta.get(p.carpeta_id) || [];
+                arr.push(p);
+                porCarpeta.set(p.carpeta_id, arr);
+              }
+              return (
+                <div className="space-y-2">
+                  {carpetasInfo.map(c => {
+                    const artes = porCarpeta.get(c.id) || [];
+                    if (artes.length === 0) return null;
+                    return (
+                      <div key={c.id} className={`rounded-lg border ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+                        <div className={`px-3 py-2 border-b ${isDark ? 'border-fuchsia-500/20' : 'border-fuchsia-200'}`}>
+                          <div className={`text-xs font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{c.nombre}</div>
+                          {c.enlaceInterno && (
+                            <div className="text-[10px] mt-0.5">
+                              <span className={`uppercase tracking-wide font-semibold mr-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Interno:</span>
+                              <a href={c.enlaceInterno} target="_blank" rel="noreferrer" className={`underline truncate inline-block max-w-[300px] align-middle ${isDark ? 'text-fuchsia-300 hover:text-fuchsia-100' : 'text-fuchsia-700 hover:text-fuchsia-900'}`} title={c.enlaceInterno}>
+                                {c.enlaceInterno}
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                        <div className="px-3 py-2 space-y-2">
+                          {artes.map(renderArte)}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              </div>
-            );
-          })}
+              );
+            }
+            // Single-carpeta (o sin carpeta): flujo plano original.
+            return <>{pruebasAImprimir.map(renderArte)}</>;
+          })()}
           {error && (
             <div className={`text-[11px] px-2 py-1 rounded ${isDark ? 'bg-red-500/15 text-red-200 border border-red-500/30' : 'bg-red-50 text-red-700 border border-red-200'}`}>
               {error}
