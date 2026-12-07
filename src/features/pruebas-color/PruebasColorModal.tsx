@@ -2318,13 +2318,16 @@ function TareasAsociadasSection({
       ['atendido', 'finalizada', 'finalizado'].includes((t.estatus || '').toLowerCase())
     );
     if (atendidos.length === 0 || !pruebasHermanas) return [];
-    // Impresiones activas (no cerradas) para no re-enviar artes ya en pedido.
-    const cerradosEstados = ['atendido', 'rechazado', 'finalizada', 'finalizado', 'cerrada', 'cerrado'];
-    const impresionesActivas = tareas.filter(t =>
-      t.tipo === 'Impresión' && !cerradosEstados.includes((t.estatus || '').toLowerCase())
+    // Jos 2026-12-07: excluir artes que ya tienen Impresion O Recepcion en
+    // cualquier estatus (antes solo se excluian Impresiones activas, pero
+    // al crear la Recepcion la Impresion quedaba Atendida y los artes
+    // volvian a aparecer como elegibles). La Recepcion es terminal del
+    // flujo, asi que un arte con Recepcion ya no debe volver a Pedido.
+    const procesados = tareas.filter(t =>
+      t.tipo === 'Impresión' || t.tipo === 'Recepción'
     );
     const yaConImpresion = new Set<number>();
-    for (const imp of impresionesActivas) {
+    for (const imp of procesados) {
       if (!imp.contenido) continue;
       try {
         const c = JSON.parse(imp.contenido);
