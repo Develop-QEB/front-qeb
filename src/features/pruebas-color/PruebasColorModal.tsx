@@ -2294,6 +2294,117 @@ function TareasAsociadasSection({
     .map(t => t.id)
     .sort((a, b) => b - a)[0];
 
+  // Jos 2026-12-07: artes aprobados elegibles para Pedido de impresión.
+  // Se detectan: Seguimientos Pendientes de la solicitud (no Revisión
+  // Anticipada) cuyos artes aprobados AÚN no han sido enviados a imprimir.
+  // Usados por el bloque "Pedido de impresión" que va afuera del modal.
+  type ArteElegiblePedido = {
+    prueba: PruebaColor;
+    carpetaId: number | null;
+    carpetaNombre: string | null;
+    seguimientoTareaId: number;
+  };
+  const artesElegiblesPedido = useMemo((): ArteElegiblePedido[] => {
+    const pendientes = tareas.filter(t =>
+      t.tipo === 'Seguimiento Prueba de color' &&
+      (t.estatus || '').toLowerCase() === 'pendiente'
+    );
+    if (pendientes.length === 0 || !pruebasHermanas) return [];
+    // Impresiones activas (no cerradas) para no re-enviar artes ya en pedido.
+    const cerradosEstados = ['atendido', 'rechazado', 'finalizada', 'finalizado', 'cerrada', 'cerrado'];
+    const impresionesActivas = tareas.filter(t =>
+      t.tipo === 'Impresión' && !cerradosEstados.includes((t.estatus || '').toLowerCase())
+    );
+    const yaConImpresion = new Set<number>();
+    for (const imp of impresionesActivas) {
+      if (!imp.contenido) continue;
+      try {
+        const c = JSON.parse(imp.contenido);
+        if (Array.isArray(c?.pruebaColorIds)) {
+          for (const id of c.pruebaColorIds) yaConImpresion.add(Number(id));
+        } else if (typeof c?.pruebaColorId === 'number') {
+          yaConImpresion.add(c.pruebaColorId);
+        }
+      } catch { /* ignore */ }
+    }
+    const result: ArteElegiblePedido[] = [];
+    const seen = new Set<number>();
+    for (const seg of pendientes) {
+      if (!seg.contenido) continue;
+      let c: {
+        tipo?: string;
+        pruebaColorIds?: unknown;
+        pruebaColorId?: number;
+        carpetas?: Array<{ id?: number; nombre?: string }>;
+        carpetaId?: number;
+        carpetaNombre?: string;
+      };
+      try { c = JSON.parse(seg.contenido); } catch { continue; }
+      if (c.tipo === 'revision_anticipada') continue;
+      const pruebaIds: number[] = Array.isArray(c.pruebaColorIds)
+        ? (c.pruebaColorIds as unknown[]).map(v => Number(v)).filter(n => Number.isFinite(n) && n > 0)
+        : (typeof c.pruebaColorId === 'number' ? [c.pruebaColorId] : []);
+      const carpetasArr: Array<{ id: number; nombre: string }> = Array.isArray(c.carpetas)
+        ? c.carpetas.filter(x => typeof x.id === 'number' && typeof x.nombre === 'string').map(x => ({ id: x.id as number, nombre: x.nombre as string }))
+        : (typeof c.carpetaId === 'number' && typeof c.carpetaNombre === 'string' ? [{ id: c.carpetaId, nombre: c.carpetaNombre }] : []);
+      for (const pid of pruebaIds) {
+        if (seen.has(pid)) continue;
+        if (yaConImpresion.has(pid)) continue;
+        const p = pruebasHermanas.find(x => x.id === pid);
+        if (!p) continue;
+        const carpetaDeEste = (p.carpeta_id != null)
+          ? (carpetasArr.find(cc => cc.id === p.carpeta_id) || null)
+          : null;
+        result.push({
+          prueba: p,
+          carpetaId: p.carpeta_id ?? null,
+          carpetaNombre: carpetaDeEste?.nombre || null,
+          seguimientoTareaId: seg.id,
+        });
+        seen.add(pid);
+      }
+    }
+    return result;
+  }, [tareas, pruebasHermanas]);
+  const [selPedido, setSelPedido] = useState<Set<number>>(new Set());
+  const [showPedidoAfuera, setShowPedidoAfuera] = useState(false);
+  const togglePedidoArte = (pruebaId: number) => {
+    setSelPedido(prev => {
+      const next = new Set(prev);
+      if (next.has(pruebaId)) next.delete(pruebaId);
+      else next.add(pruebaId);
+      return next;
+    });
+  };
+  // Agrupar los elegibles por carpeta para pintar acordeones en la UI.
+  const elegiblesPorCarpeta = useMemo(() => {
+    const m = new Map<number | null, ArteElegiblePedido[]>();
+    for (const e of artesElegiblesPedido) {
+      const key = e.carpetaId;
+      const arr = m.get(key) || [];
+      arr.push(e);
+      m.set(key, arr);
+    }
+    return m;
+  }, [artesElegiblesPedido]);
+  // Reset de selección si cambian los elegibles (por ejemplo tras crear pedido).
+  useEffect(() => {
+    setSelPedido(prev => {
+      const vigentes = new Set(artesElegiblesPedido.map(e => e.prueba.id));
+      const next = new Set<number>();
+      for (const id of prev) if (vigentes.has(id)) next.add(id);
+      return next;
+    });
+  }, [artesElegiblesPedido]);
+  const pruebasAEnviar = useMemo(() => artesElegiblesPedido
+    .filter(e => selPedido.has(e.prueba.id))
+    .map(e => e.prueba), [artesElegiblesPedido, selPedido]);
+  const seguimientosACerrar = useMemo(() => {
+    const s = new Set<number>();
+    for (const e of artesElegiblesPedido) if (selPedido.has(e.prueba.id)) s.add(e.seguimientoTareaId);
+    return Array.from(s);
+  }, [artesElegiblesPedido, selPedido]);
+
   if (tareasQuery.isLoading) {
     return (
       <div className={`px-3 py-2 border-t text-[11px] flex items-center gap-2 ${isDark ? 'border-zinc-800 text-zinc-400' : 'border-gray-200 text-gray-500'}`}>
@@ -2314,6 +2425,120 @@ function TareasAsociadasSection({
 
   return (
     <div className={`border-t ${isDark ? 'border-zinc-800 bg-zinc-900/30' : 'border-gray-200 bg-gray-50/50'}`}>
+      {/* Jos 2026-12-07: bloque "Pedido de impresión" afuera del modal
+          Seguimiento. Muestra los artes aprobados elegibles (de Seguimientos
+          pendientes) agrupados por articulo con checkboxes. Al clickear el
+          boton se abre el submodal con los artes marcados y se crea UNA
+          sola tarea Impresion multi-arte. El boton del modal de Seguimiento
+          se removio para que este sea el unico camino. */}
+      {puedeCrear && artesElegiblesPedido.length > 0 && (
+        <div className={`mx-3 mt-2 mb-2 rounded-lg border ${isDark ? 'bg-indigo-500/5 border-indigo-500/30' : 'bg-indigo-50/60 border-indigo-200'}`}>
+          <div className={`px-3 py-2 border-b flex items-center justify-between gap-2 flex-wrap ${isDark ? 'border-indigo-500/20' : 'border-indigo-200'}`}>
+            <div className={`text-[11px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${isDark ? 'text-indigo-200' : 'text-indigo-800'}`}>
+              <Printer className="h-3 w-3" /> Pedido de impresión
+              <span className={`text-[10px] font-medium normal-case ${isDark ? 'text-indigo-300/70' : 'text-indigo-700/80'}`}>
+                · {artesElegiblesPedido.length} {artesElegiblesPedido.length === 1 ? 'arte aprobado' : 'artes aprobados'} listos
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSelPedido(new Set(artesElegiblesPedido.map(e => e.prueba.id)))}
+                className={`text-[10px] font-medium px-2 py-0.5 rounded ${isDark ? 'text-indigo-200 hover:bg-indigo-500/10' : 'text-indigo-700 hover:bg-indigo-100'}`}
+              >
+                Seleccionar todos
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelPedido(new Set())}
+                disabled={selPedido.size === 0}
+                className={`text-[10px] font-medium px-2 py-0.5 rounded disabled:opacity-40 ${isDark ? 'text-indigo-200 hover:bg-indigo-500/10' : 'text-indigo-700 hover:bg-indigo-100'}`}
+              >
+                Limpiar
+              </button>
+            </div>
+          </div>
+          <div className="px-3 py-2 space-y-2">
+            {Array.from(elegiblesPorCarpeta.entries()).map(([carpetaId, arts]) => {
+              const nombre = arts[0]?.carpetaNombre || (carpetaId == null ? 'Sin artículo' : `Artículo #${carpetaId}`);
+              return (
+                <div key={carpetaId ?? 'none'} className={`rounded-md border ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}>
+                  <div className={`px-2.5 py-1.5 border-b text-[11px] font-semibold ${isDark ? 'border-zinc-700 text-zinc-100' : 'border-gray-200 text-gray-800'}`}>
+                    {nombre} <span className={`text-[10px] font-normal ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>· {arts.length} {arts.length === 1 ? 'arte' : 'artes'}</span>
+                  </div>
+                  <div className="px-2.5 py-1.5 space-y-1">
+                    {arts.map(e => {
+                      const checked = selPedido.has(e.prueba.id);
+                      const label = `v${e.prueba.version}${e.prueba.nombre_arte ? ` · ${e.prueba.nombre_arte}` : ''}`;
+                      return (
+                        <label key={e.prueba.id} className={`flex items-center gap-2 text-[11px] cursor-pointer rounded px-1.5 py-1 ${isDark ? 'hover:bg-zinc-800' : 'hover:bg-gray-50'}`}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => togglePedidoArte(e.prueba.id)}
+                            className="h-3.5 w-3.5 accent-indigo-500"
+                          />
+                          {e.prueba.archivo && (
+                            <img src={e.prueba.archivo} alt="" className={`w-6 h-6 object-contain rounded border ${isDark ? 'border-zinc-700 bg-zinc-800' : 'border-gray-300 bg-gray-50'}`} />
+                          )}
+                          <span className={`flex-1 truncate ${isDark ? 'text-zinc-200' : 'text-gray-800'}`} title={label}>{label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className={`px-3 py-2 border-t flex items-center justify-between gap-2 ${isDark ? 'border-indigo-500/20' : 'border-indigo-200'}`}>
+            <div className={`text-[10px] ${isDark ? 'text-indigo-200/80' : 'text-indigo-800/80'}`}>
+              {selPedido.size === 0
+                ? 'Selecciona uno o varios artes para enviar a imprimir.'
+                : `${selPedido.size} ${selPedido.size === 1 ? 'arte seleccionado' : 'artes seleccionados'}`}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPedidoAfuera(true)}
+              disabled={selPedido.size === 0 || !prueba.campania_id}
+              title={!prueba.campania_id ? 'Disponible cuando la propuesta se apruebe como campaña' : undefined}
+              className={`text-xs font-semibold px-3 py-1.5 rounded border inline-flex items-center gap-1 transition-colors ${isDark ? 'border-indigo-500/60 text-indigo-100 bg-indigo-500/20 hover:bg-indigo-500/30' : 'border-indigo-400 text-indigo-800 bg-indigo-50 hover:bg-indigo-100'} disabled:opacity-50 disabled:cursor-not-allowed`}
+            >
+              <Printer className="h-3 w-3" /> Pedido de impresión
+            </button>
+          </div>
+        </div>
+      )}
+      {showPedidoAfuera && prueba.campania_id && pruebasAEnviar.length > 0 && (
+        <PedidoImpresionSubmodal
+          prueba={pruebasAEnviar[0]}
+          pruebasBatch={pruebasAEnviar}
+          cara={resolverCara ? resolverCara(pruebasAEnviar[0]) : cara}
+          tareaSeguimientoId={null}
+          tareaSeguimientoIds={seguimientosACerrar}
+          // En el flujo afuera siempre pasamos carpetasInfo si hay elegibles
+          // multi-carpeta; el submodal pintara acordeones por articulo.
+          carpetaInfo={null}
+          carpetasInfo={(() => {
+            // Juntar carpetas unicas de los seleccionados.
+            const map = new Map<number, { id: number; nombre: string; enlaceInterno: string | null }>();
+            for (const e of artesElegiblesPedido) {
+              if (!selPedido.has(e.prueba.id)) continue;
+              if (e.carpetaId == null) continue;
+              if (!map.has(e.carpetaId)) {
+                map.set(e.carpetaId, { id: e.carpetaId, nombre: e.carpetaNombre || `Artículo #${e.carpetaId}`, enlaceInterno: null });
+              }
+            }
+            return map.size > 1 ? Array.from(map.values()) : undefined;
+          })()}
+          isDark={isDark}
+          onClose={() => setShowPedidoAfuera(false)}
+          onCreated={() => {
+            setShowPedidoAfuera(false);
+            setSelPedido(new Set());
+            queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'tareas', pruebaId] });
+          }}
+        />
+      )}
       <div className={`px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
         <ClipboardList className="h-3 w-3" /> {titulo || 'Tareas de la prueba'} ({tareas.length})
       </div>
@@ -2845,6 +3070,44 @@ function AtenderTareaModal({
       };
     } catch { return null; }
   }, [tarea.tipo, tarea.contenido]);
+  // Jos 2026-12-07: tarea Impresión / Recepción multi-arte. El contenido
+  // trae artes[] con {pruebaColorId, carpetaId, numImpresiones}. Enriquecemos
+  // con pruebasHermanas para traer version/nombre/arte. Si NO hay artes[]
+  // regresa null -> flujo single-arte legacy.
+  type ArteImpresion = {
+    pruebaColorId: number | null;
+    version: number | null;
+    nombreArte: string | null;
+    arte: string | null;
+    carpetaId: number | null;
+    numImpresiones: number;
+  };
+  const avisoImpresion = useMemo((): { artes: ArteImpresion[] } | null => {
+    if ((tarea.tipo !== 'Impresión' && tarea.tipo !== 'Recepción') || !tarea.contenido) return null;
+    try {
+      const c = JSON.parse(tarea.contenido) as {
+        artes?: Array<{
+          pruebaColorId?: number;
+          carpetaId?: number | null;
+          numImpresiones?: number;
+        }>;
+      };
+      if (!Array.isArray(c.artes) || c.artes.length === 0) return null;
+      return {
+        artes: c.artes.map(a => {
+          const p = pruebasHermanas?.find(x => x.id === a.pruebaColorId);
+          return {
+            pruebaColorId: a.pruebaColorId ?? null,
+            version: p?.version ?? null,
+            nombreArte: p?.nombre_arte ?? null,
+            arte: p?.archivo ?? null,
+            carpetaId: a.carpetaId ?? null,
+            numImpresiones: a.numImpresiones ?? 1,
+          };
+        }),
+      };
+    } catch { return null; }
+  }, [tarea.tipo, tarea.contenido, pruebasHermanas]);
   const avisoRechazo = useMemo((): { propuestaId: number | null; artes: ArteRechazado[] } | null => {
     // Jos 2026-11-27: la tarea de rechazo ahora se crea como 'Corrección'
     // (antes 'Prueba de Color'). Soportamos ambas para no romper tareas viejas.
@@ -3527,7 +3790,11 @@ function AtenderTareaModal({
                         const artesRech = avisoRechazo
                           ? avisoRechazo.artes.filter(a => a.carpetaId === c.id)
                           : [];
-                        if (artesSeg.length === 0 && artesRech.length === 0) return null;
+                        const artesImp = avisoImpresion
+                          ? avisoImpresion.artes.filter(a => a.carpetaId === c.id)
+                          : [];
+                        if (artesSeg.length === 0 && artesRech.length === 0 && artesImp.length === 0) return null;
+                        const tipoLabel = tarea.tipo === 'Recepción' ? 'Impresiones a recibir' : 'Impresiones solicitadas';
                         return (
                           <div className="mt-2 space-y-2">
                             {artesSeg.length > 0 && (
@@ -3546,6 +3813,59 @@ function AtenderTareaModal({
                                   {artesRech.length} {artesRech.length === 1 ? 'arte rechazado' : 'artes rechazados'}
                                 </div>
                                 {artesRech.map((arte, idx) => renderArteRechazoCard(arte, arte.pruebaColorId ?? `r-${c.id}-${idx}`))}
+                              </div>
+                            )}
+                            {/* Jos 2026-12-07: artes de Impresion/Recepcion
+                                multi-arte, agrupados dentro del acordeon
+                                por carpeta. Pinta thumb, nombre, y #
+                                impresiones de cada arte. */}
+                            {artesImp.length > 0 && (
+                              <div className={`rounded-lg border p-2 space-y-2 ${isDark ? 'bg-indigo-500/5 border-indigo-500/30' : 'bg-indigo-50/70 border-indigo-200'}`}>
+                                <div className={`text-[11px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>
+                                  <Printer className="h-3 w-3" />
+                                  {artesImp.length} {artesImp.length === 1 ? 'arte' : 'artes'} · {tipoLabel.toLowerCase()}
+                                </div>
+                                {artesImp.map((arte, idx) => (
+                                  <div
+                                    key={arte.pruebaColorId ?? `i-${c.id}-${idx}`}
+                                    className={`rounded-lg p-2 border flex items-start gap-2.5 ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}
+                                  >
+                                    {arte.arte && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLightboxArteBatch({
+                                          url: arte.arte!,
+                                          label: `${arte.version ? `v${arte.version}` : ''}${arte.nombreArte ? ` · ${arte.nombreArte}` : ''}`.trim() || `Arte #${arte.pruebaColorId}`,
+                                        })}
+                                        className={`relative shrink-0 w-14 h-14 rounded border overflow-hidden ${isDark ? 'border-zinc-700 bg-zinc-800' : 'border-gray-300 bg-gray-50'}`}
+                                        title="Ver arte en grande"
+                                      >
+                                        <img src={arte.arte} alt={arte.nombreArte || ''} className="w-full h-full object-contain" />
+                                      </button>
+                                    )}
+                                    <div className="flex-1 min-w-0 space-y-1">
+                                      <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                                        {arte.version ? `v${arte.version}` : ''}
+                                        {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
+                                        {!arte.version && !arte.nombreArte ? `Arte #${arte.pruebaColorId}` : ''}
+                                      </div>
+                                      <div className={`text-[10px] ${isDark ? 'text-indigo-200' : 'text-indigo-700'}`}>
+                                        {tipoLabel}: <span className="font-semibold">{arte.numImpresiones}</span>
+                                      </div>
+                                      {arte.arte && (
+                                        <a
+                                          href={arte.arte}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                          download={arte.nombreArte || `arte-${arte.pruebaColorId}`}
+                                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border ${isDark ? 'border-emerald-500/50 text-emerald-100 bg-emerald-500/10 hover:bg-emerald-500/20' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'}`}
+                                        >
+                                          <Download className="h-3 w-3" /> Descargar arte
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
                               </div>
                             )}
                           </div>
@@ -4564,30 +4884,9 @@ function AtenderTareaModal({
               )}
               {esSeguimiento && puedeCrear && (
                 <>
-                  {/* Jos 2026-11-12: Pedido de impresion SOLO aplica al flujo de
-                      Prueba de Color (no en Revision Anticipada; RA no imprime).
-                      Ademas requiere que la prueba ya este vinculada a campania
-                      (POST /campanas/:id/tareas exige campania_id). */}
-                  {!esRevisionAnticipada && (
-                    <button
-                      onClick={() => setShowPedidoImpresion(true)}
-                      disabled={isSaving || !prueba.campania_id || yaTieneImpresion}
-                      title={
-                        !prueba.campania_id
-                          ? 'Disponible cuando la propuesta se apruebe como campaña'
-                          : yaTieneImpresion
-                            ? 'Ya se generó un pedido de impresión para esta prueba. No puedes crear otro.'
-                            : 'Crear pedido de impresión al proveedor'
-                      }
-                      className={`text-xs font-semibold px-3 py-1.5 rounded border transition-colors inline-flex items-center gap-1 ${isDark ? 'border-indigo-500/60 text-indigo-100 bg-indigo-500/20 hover:bg-indigo-500/30' : 'border-indigo-400 text-indigo-800 bg-indigo-50 hover:bg-indigo-100'} disabled:opacity-50 disabled:cursor-not-allowed`}
-                    >
-                      <Printer className="h-3 w-3" /> {yaTieneImpresion ? 'Pedido de impresión ya enviado' : 'Pedido de impresión'}
-                    </button>
-                  )}
-                  {/* Jos 2026-11-12: se quitó el botón "Finalizar" del
-                      Seguimiento porque el seguimiento se da por cerrado
-                      cuando se crea el Pedido de impresión; mantener el
-                      botón confundía a los usuarios. */}
+                  {/* Jos 2026-12-07: el botón "Pedido de impresión" se movió
+                      FUERA de este modal, a la vista de la Solicitud. Aqui
+                      solo mostramos los artes aprobados y el usuario cierra. */}
                   {/* Jos 2026-11-13: en Revisión Anticipada NO hay Pedido
                       de impresión, así que el único camino para cerrar el
                       seguimiento es un botón explícito "Finalizar". */}
@@ -4827,6 +5126,7 @@ function PedidoImpresionSubmodal({
   pruebasBatch,
   cara,
   tareaSeguimientoId,
+  tareaSeguimientoIds,
   carpetaInfo,
   carpetasInfo,
   isDark,
@@ -4844,6 +5144,10 @@ function PedidoImpresionSubmodal({
   // que el seguimiento se cierre automáticamente (Akary: "la de seguimiento
   // que se marque como atendida después de crear la tarea de impresión").
   tareaSeguimientoId: number | null;
+  // Jos 2026-12-07: cuando el submodal se abre desde la vista de la Solicitud
+  // (fuera del modal de Seguimiento), los artes pueden venir de varias
+  // Seguimientos pendientes. Este array lleva los IDs a marcar como Atendido.
+  tareaSeguimientoIds?: number[];
   // Jos 2026-12-01 (Fase 6): si la Seguimiento viene de una carpeta
   // (multi-carpeta), propagamos la info a la tarea Impresión que creamos
   // para que el modal de Impresion/Recepcion muestre el bloque de carpeta.
@@ -4890,59 +5194,97 @@ function PedidoImpresionSubmodal({
     setSaving(true);
     setError(null);
     try {
-      // Crear UNA tarea Impresión POR CADA arte aprobado (independiente).
-      for (const p of pruebasAImprimir) {
-        const n = cantidadesPorArte.get(p.id) ?? 1;
-        const circuitoId = cara?.id || p.sc_id;
-        const titulo = `Pedido de impresión - ${p.nombre_arte || `Prueba #${p.id}`}`;
-        const descripcion = `Pedido de impresión generado desde Seguimiento Prueba de color #${p.id}.${p.nombre_arte ? ` Arte: ${p.nombre_arte}.` : ''}${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''}`;
-        // Jos 2026-12-07: en multi-carpeta cada arte tiene su propia carpeta
-        // via p.carpeta_id; resolvemos su info para propagarla a la Impresion.
-        const carpetaDelArte = (p.carpeta_id && carpetasInfo)
-          ? carpetasInfo.find(c => c.id === p.carpeta_id) || null
-          : (carpetaInfo || null);
-        await campanasService.createTarea(campaniaId, {
-          titulo,
-          descripcion,
-          tipo: 'Impresión',
-          num_impresiones: n,
-          ids_reservas: circuitoId ? String(circuitoId) : undefined,
-          evidencia: p.archivo || undefined,
-          // Jos 2026-11-12: guardar pruebaColorId en contenido para que
-          // listarTareasAsociadas pueda regresar esta tarea en el drawer
-          // "TAREAS DE LA PRUEBA" (el filtro del back matchea por contenido.pruebaColorId).
-          // Jos 2026-12-01 (Fase 6): propagar datos de carpeta (si existe)
-          // para que la Impresión y la Recepción derivada muestren el
-          // bloque de carpeta con el enlace interno. El cliente NO se
-          // propaga — queda atrás en el flujo de revisión.
-          contenido: JSON.stringify({
-            pruebaColorId: p.id,
-            ...(carpetaDelArte ? {
-              // Singular (legacy) — aun lo lee el fallback del modal.
-              carpetaId: carpetaDelArte.id,
-              carpetaNombre: carpetaDelArte.nombre,
-              enlaceInterno: carpetaDelArte.enlaceInterno,
-              // Array (nuevo) — formato preferido para que el modal
-              // pinte el acordeon por articulo tambien en Impresion/Recepcion.
-              carpetas: [{
-                id: carpetaDelArte.id,
-                nombre: carpetaDelArte.nombre,
+      // Jos 2026-12-07: ahora se crea UNA sola tarea tipo 'Impresión'
+      // que agrupa TODOS los artes aprobados seleccionados. El contenido
+      // trae esMultiCarpeta + carpetas[] + artes[] (con pruebaColorId,
+      // carpetaId, numImpresiones por arte) para que el modal pinte
+      // acordeones por articulo. tarea.num_impresiones = suma total,
+      // ids_reservas = CSV de todos los circuitos involucrados.
+      const sumaImpresiones = pruebasAImprimir.reduce((acc, p) => acc + (cantidadesPorArte.get(p.id) ?? 1), 0);
+      const circuitoIds = Array.from(new Set(
+        pruebasAImprimir
+          .map(p => (cara?.id || p.sc_id))
+          .filter((id): id is number => typeof id === 'number' && id > 0),
+      ));
+      const carpetaIdsInvolucrados = Array.from(new Set(
+        pruebasAImprimir
+          .map(p => p.carpeta_id)
+          .filter((id): id is number => typeof id === 'number' && id > 0),
+      ));
+      const carpetasEnTarea = carpetasInfo
+        ? carpetasInfo.filter(c => carpetaIdsInvolucrados.includes(c.id))
+        : (carpetaInfo && carpetaIdsInvolucrados.includes(carpetaInfo.id) ? [carpetaInfo] : []);
+      const esMultiArte = pruebasAImprimir.length > 1;
+      const tituloSuffix = esMultiArte
+        ? `${pruebasAImprimir.length} artes`
+        : (pruebasAImprimir[0].nombre_arte || `Prueba #${pruebasAImprimir[0].id}`);
+      const titulo = `Pedido de impresión - ${tituloSuffix}`;
+      const descripcion = esMultiArte
+        ? `Pedido de impresión generado desde Seguimiento Prueba de color (${pruebasAImprimir.length} artes).${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''}`
+        : `Pedido de impresión generado desde Seguimiento Prueba de color #${pruebasAImprimir[0].id}.${pruebasAImprimir[0].nombre_arte ? ` Arte: ${pruebasAImprimir[0].nombre_arte}.` : ''}${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''}`;
+      // Fallback para single-arte: mantener legacy pruebaColorId + carpetaId singular.
+      const primerArte = pruebasAImprimir[0];
+      const carpetaUnica = esMultiArte
+        ? null
+        : (primerArte.carpeta_id && carpetasInfo
+            ? carpetasInfo.find(c => c.id === primerArte.carpeta_id) || null
+            : (carpetaInfo || null));
+      const contenido: Record<string, unknown> = {
+        // Legacy singular — para single-arte el modal lee pruebaColorId y
+        // listarTareas filtra por el. En multi-arte usa pruebaColorIds.
+        ...(esMultiArte
+          ? {
+              pruebaColorIds: pruebasAImprimir.map(p => p.id),
+              esMultiCarpeta: carpetasEnTarea.length > 1,
+              carpetas: carpetasEnTarea.map(c => ({
+                id: c.id,
+                nombre: c.nombre,
                 enlaceCliente: null,
-                enlaceInterno: carpetaDelArte.enlaceInterno,
-              }],
-            } : {}),
-          }),
-        });
-      }
+                enlaceInterno: c.enlaceInterno,
+              })),
+              artes: pruebasAImprimir.map(p => ({
+                pruebaColorId: p.id,
+                carpetaId: p.carpeta_id ?? null,
+                numImpresiones: cantidadesPorArte.get(p.id) ?? 1,
+              })),
+            }
+          : {
+              pruebaColorId: primerArte.id,
+              ...(carpetaUnica ? {
+                carpetaId: carpetaUnica.id,
+                carpetaNombre: carpetaUnica.nombre,
+                enlaceInterno: carpetaUnica.enlaceInterno,
+                carpetas: [{
+                  id: carpetaUnica.id,
+                  nombre: carpetaUnica.nombre,
+                  enlaceCliente: null,
+                  enlaceInterno: carpetaUnica.enlaceInterno,
+                }],
+              } : {}),
+            }),
+      };
+      await campanasService.createTarea(campaniaId, {
+        titulo,
+        descripcion,
+        tipo: 'Impresión',
+        num_impresiones: sumaImpresiones,
+        ids_reservas: circuitoIds.length > 0 ? circuitoIds.join(',') : undefined,
+        evidencia: primerArte.archivo || undefined,
+        contenido: JSON.stringify(contenido),
+      });
       // Jos 2026-11-12: la tarea Seguimiento ya cumplió su función (el
       // asesor confirmó que el cliente aprobó y mandamos a imprimir), la
       // cerramos automáticamente. Es tolerante al fallo porque el usuario
       // puede cerrarla a mano después si algo truena.
-      if (tareaSeguimientoId) {
+      // Jos 2026-12-07: tareaSeguimientoIds (plural) cubre el caso de la
+      // vista fuera del modal, donde los artes pueden venir de varias
+      // Seguimientos pendientes. Fallback al legacy singular.
+      const seguimientosACerrar = (tareaSeguimientoIds && tareaSeguimientoIds.length > 0)
+        ? tareaSeguimientoIds
+        : (tareaSeguimientoId ? [tareaSeguimientoId] : []);
+      for (const sid of seguimientosACerrar) {
         try {
-          await campanasService.updateTarea(campaniaId, tareaSeguimientoId, {
-            estatus: 'Atendido',
-          });
+          await campanasService.updateTarea(campaniaId, sid, { estatus: 'Atendido' });
         } catch (e) {
           console.error('No se pudo marcar la tarea Seguimiento como Atendido:', e);
         }
@@ -4989,7 +5331,7 @@ function PedidoImpresionSubmodal({
         <div className="px-4 py-3 space-y-3 overflow-y-auto">
           {esBatch && (
             <div className={`text-[11px] rounded px-2 py-1.5 ${isDark ? 'bg-indigo-500/10 text-indigo-200 border border-indigo-500/30' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'}`}>
-              Captura cuántas impresiones pedir para cada arte aprobado. Se crea una tarea Impresión independiente por cada uno.
+              Captura cuántas impresiones pedir para cada arte aprobado. Se crea un solo pedido de impresión que agrupa los {pruebasAImprimir.length} artes.
             </div>
           )}
           {/* Jos 2026-12-07: helper para pintar una card de arte (reutilizado
@@ -5100,7 +5442,7 @@ function PedidoImpresionSubmodal({
             className={`text-xs font-semibold px-3 py-1.5 rounded border transition-colors inline-flex items-center gap-1 ${isDark ? 'border-indigo-500/60 text-indigo-100 bg-indigo-500/20 hover:bg-indigo-500/30' : 'border-indigo-400 text-indigo-800 bg-indigo-50 hover:bg-indigo-100'} disabled:opacity-50`}
           >
             {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Printer className="h-3 w-3" />}
-            {esBatch ? `Crear ${pruebasAImprimir.length} pedidos` : 'Crear pedido'}
+            Crear pedido
           </button>
         </div>
       </div>
@@ -5167,36 +5509,58 @@ function RecepcionSubmodal({
 
       // 2. Crear tarea Recepción. Asignado = mismo que la Impresión (feedback
       //    Jos 2026-11-12: "que se siga asignando a la misma persona").
-      const circuitoId = cara?.id || prueba.sc_id;
-      const tituloRecep = `Recepción - ${prueba.nombre_arte || `Prueba #${prueba.id}`}`;
-      const descripcionRecep = `Recepción de impresiones del pedido "${tareaImpresion.titulo || `Impresión #${tareaImpresion.id}`}".${prueba.nombre_arte ? ` Arte: ${prueba.nombre_arte}.` : ''}${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''} Por favor registra la cantidad recibida.`;
       // Evidencia tipo recepcion_normal + referencia al PDF guía si existe
       // (misma convención que usa TareaSeguimientoPage/CampanaDetailPage).
       const evidenciaObj: Record<string, unknown> = { tipo: 'recepcion_normal' };
       if (guiaPdfUrl) evidenciaObj.guia_pdf = guiaPdfUrl;
-      // Jos 2026-12-01 (Fase 6): si la Impresión viene de carpeta, propagar
-      // los datos a la Recepción para que el modal muestre el bloque de
-      // carpeta con el enlace interno. El enlace cliente queda atrás.
-      let carpetaCarry: { carpetaId?: number; carpetaNombre?: string; enlaceInterno?: string | null } = {};
-      try {
-        const cImp = tareaImpresion.contenido ? JSON.parse(tareaImpresion.contenido) : null;
+      // Jos 2026-12-07: si la Impresión es multi-arte, propagamos TODO
+      // (pruebaColorIds + carpetas[] + artes[]) y heredamos ids_reservas
+      // tal cual para que la Recepción tenga todos los circuitos.
+      let cImp: Record<string, unknown> | null = null;
+      try { cImp = tareaImpresion.contenido ? JSON.parse(tareaImpresion.contenido) : null; } catch { /* ignore */ }
+      const esMultiArteImp = !!(cImp && Array.isArray(cImp.pruebaColorIds) && (cImp.pruebaColorIds as unknown[]).length > 0 && Array.isArray(cImp.artes));
+      let tituloRecep: string;
+      let descripcionRecep: string;
+      let contenidoRecep: Record<string, unknown>;
+      let idsReservasRecep: string | undefined;
+      if (esMultiArteImp && cImp) {
+        const nArtes = (cImp.pruebaColorIds as number[]).length;
+        tituloRecep = `Recepción - ${nArtes} artes`;
+        descripcionRecep = `Recepción de impresiones del pedido "${tareaImpresion.titulo || `Impresión #${tareaImpresion.id}`}" (${nArtes} artes).${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''} Por favor registra la cantidad recibida.`;
+        contenidoRecep = {
+          pruebaColorIds: cImp.pruebaColorIds,
+          esMultiCarpeta: !!cImp.esMultiCarpeta,
+          carpetas: cImp.carpetas || [],
+          artes: cImp.artes,
+          pedidoImpresionTareaId: tareaImpresion.id,
+        };
+        idsReservasRecep = tareaImpresion.ids_reservas || undefined;
+      } else {
+        // Single-arte legacy.
+        const circuitoId = cara?.id || prueba.sc_id;
+        tituloRecep = `Recepción - ${prueba.nombre_arte || `Prueba #${prueba.id}`}`;
+        descripcionRecep = `Recepción de impresiones del pedido "${tareaImpresion.titulo || `Impresión #${tareaImpresion.id}`}".${prueba.nombre_arte ? ` Arte: ${prueba.nombre_arte}.` : ''}${cara?.articulo ? ` Circuito: ${cara.articulo}.` : ''} Por favor registra la cantidad recibida.`;
+        let carpetaCarry: { carpetaId?: number; carpetaNombre?: string; enlaceInterno?: string | null; carpetas?: unknown } = {};
         if (cImp && cImp.carpetaId && cImp.carpetaNombre) {
           carpetaCarry = {
-            carpetaId: cImp.carpetaId,
-            carpetaNombre: cImp.carpetaNombre,
-            enlaceInterno: cImp.enlaceInterno ?? null,
+            carpetaId: cImp.carpetaId as number,
+            carpetaNombre: cImp.carpetaNombre as string,
+            enlaceInterno: (cImp.enlaceInterno as string | null | undefined) ?? null,
+            ...(cImp.carpetas ? { carpetas: cImp.carpetas } : {}),
           };
         }
-      } catch { /* contenido no es JSON válido, continuar sin carpeta */ }
+        contenidoRecep = { pruebaColorId: prueba.id, ...carpetaCarry, pedidoImpresionTareaId: tareaImpresion.id };
+        idsReservasRecep = circuitoId ? String(circuitoId) : undefined;
+      }
 
       await campanasService.createTarea(campaniaId, {
         titulo: tituloRecep,
         descripcion: descripcionRecep,
         tipo: 'Recepción',
         asignado: tareaImpresion.asignado || undefined,
-        ids_reservas: circuitoId ? String(circuitoId) : undefined,
+        ids_reservas: idsReservasRecep,
         evidencia: JSON.stringify(evidenciaObj),
-        contenido: JSON.stringify({ pruebaColorId: prueba.id, ...carpetaCarry }),
+        contenido: JSON.stringify(contenidoRecep),
         fecha_fin: fechaRecepcion || undefined,
         // Jos 2026-11-12: arrastrar el num_impresiones de la tarea Impresión
         // a la Recepción para que Operaciones vea cuántas debe recibir.
