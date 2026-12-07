@@ -2305,11 +2305,15 @@ function TareasAsociadasSection({
     seguimientoTareaId: number;
   };
   const artesElegiblesPedido = useMemo((): ArteElegiblePedido[] => {
-    const pendientes = tareas.filter(t =>
+    // Jos 2026-12-07: solo los Seguimientos YA FINALIZADOS (Atendido) habilitan
+    // sus artes para Pedido de impresion. Mientras esten Pendientes el asesor
+    // esta validando con el cliente — los checkboxes no deben activarse hasta
+    // que el Seguimiento se marque como Atendido manualmente.
+    const atendidos = tareas.filter(t =>
       t.tipo === 'Seguimiento Prueba de color' &&
-      (t.estatus || '').toLowerCase() === 'pendiente'
+      ['atendido', 'finalizada', 'finalizado'].includes((t.estatus || '').toLowerCase())
     );
-    if (pendientes.length === 0 || !pruebasHermanas) return [];
+    if (atendidos.length === 0 || !pruebasHermanas) return [];
     // Impresiones activas (no cerradas) para no re-enviar artes ya en pedido.
     const cerradosEstados = ['atendido', 'rechazado', 'finalizada', 'finalizado', 'cerrada', 'cerrado'];
     const impresionesActivas = tareas.filter(t =>
@@ -2329,7 +2333,7 @@ function TareasAsociadasSection({
     }
     const result: ArteElegiblePedido[] = [];
     const seen = new Set<number>();
-    for (const seg of pendientes) {
+    for (const seg of atendidos) {
       if (!seg.contenido) continue;
       let c: {
         tipo?: string;
@@ -4882,24 +4886,23 @@ function AtenderTareaModal({
                   </button>
                 </>
               )}
-              {esSeguimiento && puedeCrear && (
+              {esSeguimiento && puedeCrear && !yaResuelta && (
                 <>
                   {/* Jos 2026-12-07: el botón "Pedido de impresión" se movió
-                      FUERA de este modal, a la vista de la Solicitud. Aqui
-                      solo mostramos los artes aprobados y el usuario cierra. */}
-                  {/* Jos 2026-11-13: en Revisión Anticipada NO hay Pedido
-                      de impresión, así que el único camino para cerrar el
-                      seguimiento es un botón explícito "Finalizar". */}
-                  {esRevisionAnticipada && !yaResuelta && (
-                    <button
-                      onClick={onFinalizar}
-                      disabled={isSaving}
-                      className={`text-xs font-semibold px-3 py-1.5 rounded border transition-colors inline-flex items-center gap-1 ${isDark ? 'border-emerald-500/60 text-emerald-100 bg-emerald-500/20 hover:bg-emerald-500/30' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'} disabled:opacity-50`}
-                    >
-                      {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
-                      Finalizar
-                    </button>
-                  )}
+                      FUERA de este modal, a la vista de la Solicitud. Para
+                      que los checkboxes alla puedan activarse la Seguimiento
+                      debe quedar en Atendido — por eso aqui vive el boton
+                      "Finalizar" tambien para el flujo Prueba de Color (antes
+                      solo RA lo tenia). El asesor confirma con el cliente,
+                      finaliza desde aqui, y despues selecciona artes afuera. */}
+                  <button
+                    onClick={onFinalizar}
+                    disabled={isSaving}
+                    className={`text-xs font-semibold px-3 py-1.5 rounded border transition-colors inline-flex items-center gap-1 ${isDark ? 'border-emerald-500/60 text-emerald-100 bg-emerald-500/20 hover:bg-emerald-500/30' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'} disabled:opacity-50`}
+                  >
+                    {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
+                    Finalizar
+                  </button>
                 </>
               )}
               {/* Jos 2026-11-12: botón único para la tarea Recepción =
