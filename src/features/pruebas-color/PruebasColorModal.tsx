@@ -4433,7 +4433,13 @@ function AtenderTareaModal({
               </div>
             </div>
           )}
-          {yaResuelta && !resolucion && (
+          {/* Jos 2026-12-07: "Esta tarea ya fue atendida" solo cuando la
+              tarea realmente esta terminal (Atendido/Finalizada/Rechazado).
+              En Impresion/Recepcion el flujo nace Activo y yaResuelta queda
+              true tambien en Activo (para pintar "Crear recepcion" en el
+              footer), pero Activo no es "ya atendida" — eso confundia al
+              usuario. */}
+          {yaResuelta && !resolucion && tareaYaCerrada && (
             <div className={`rounded-lg border px-3 py-2.5 text-xs ${isDark ? 'bg-zinc-800/60 border-zinc-700 text-zinc-400' : 'bg-gray-50 border-gray-200 text-gray-500'}`}>
               Esta tarea ya fue atendida.
             </div>
