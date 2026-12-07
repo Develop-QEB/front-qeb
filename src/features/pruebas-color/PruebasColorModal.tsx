@@ -4320,8 +4320,11 @@ function AtenderTareaModal({
               Jos 2026-12-04: en multi-carpeta este chip es redundante y
               confuso (duplica una de las carpetas de arriba y aparenta un
               "articulo sobrante"). Solo lo mostramos cuando NO hay carpetas
-              o hay 1 sola. */}
-          {carpetasInfo.length === 0 && (
+              o hay 1 sola.
+              Jos 2026-12-07: tambien ocultarlo cuando es Impresion/Recepcion
+              multi-arte — los articulos ya salen en la lista de arriba y el
+              chip de 1 solo circuito queda inconsistente con los N artes. */}
+          {carpetasInfo.length === 0 && !(avisoImpresion && avisoImpresion.artes.length > 1) && (
             <div className={`rounded-lg border px-3 py-2 flex items-center gap-2 flex-wrap ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
               <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
                 #{prueba.sc_id}
@@ -4347,7 +4350,8 @@ function AtenderTareaModal({
               arte", asi que ocultar este preview global para no confundir. */}
           {(tarea.archivo || prueba.archivo)
             && !(avisoRechazo && avisoRechazo.artes.length > 1)
-            && !(avisoSeguimiento && avisoSeguimiento.artes.length > 1) && (
+            && !(avisoSeguimiento && avisoSeguimiento.artes.length > 1)
+            && !(avisoImpresion && avisoImpresion.artes.length > 1) && (
             <div>
               <div className={`flex items-center gap-1.5 text-[10px] uppercase tracking-wide font-semibold mb-1.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
                 <FileImage className="h-3 w-3" /> Arte revisado en esta tarea
@@ -4817,8 +4821,11 @@ function AtenderTareaModal({
                   </button>
                   {/* Jos 2026-11-12: Descargar arte visible en el detalle de
                       la tarea Impresión (activa/finalizada) para reenviarlo
-                      al proveedor en cualquier momento. */}
-                  {esImpresion && (prueba.archivo || prueba.enlace_externo) && (
+                      al proveedor en cualquier momento.
+                      Jos 2026-12-07: ocultar en multi-arte — cada arte ya
+                      trae su propio boton Descargar arte arriba. */}
+                  {esImpresion && (prueba.archivo || prueba.enlace_externo)
+                    && !(avisoImpresion && avisoImpresion.artes.length > 1) && (
                     <a
                       href={prueba.archivo || prueba.enlace_externo || '#'}
                       target="_blank"
@@ -4988,8 +4995,13 @@ function AtenderTareaModal({
               {/* Jos 2026-11-12: en el detalle de la tarea Impresión mostramos
                   botón para descargar el arte (que el usuario ya vio en el
                   submodal de crear pedido, pero también lo quiere acá para
-                  reenviárselo al proveedor en cualquier momento). */}
-              {esImpresion && (prueba.archivo || prueba.enlace_externo) && (
+                  reenviárselo al proveedor en cualquier momento).
+                  Jos 2026-12-07: en multi-arte cada arte ya tiene su propio
+                  boton "Descargar arte" arriba, asi que este del footer es
+                  redundante y confunde (parece que descarga "el arte" cuando
+                  en realidad es solo el representante). */}
+              {esImpresion && (prueba.archivo || prueba.enlace_externo)
+                && !(avisoImpresion && avisoImpresion.artes.length > 1) && (
                 <a
                   href={prueba.archivo || prueba.enlace_externo || '#'}
                   target="_blank"
