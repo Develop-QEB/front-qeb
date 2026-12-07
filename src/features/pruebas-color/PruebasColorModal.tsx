@@ -3325,11 +3325,28 @@ function AtenderTareaModal({
   const [recibiendoRecepcion, setRecibiendoRecepcion] = useState(false);
   const [showConfirmarRecibidas, setShowConfirmarRecibidas] = useState(false);
   const [cantidadRecibidasInput, setCantidadRecibidasInput] = useState<string>('');
+  // Jos 2026-12-07: en Recepcion multi-arte capturamos cuantas se recibieron
+  // POR ARTE. Map pruebaColorId -> string (permite vacio).
+  const [cantidadesRecibidasPorArte, setCantidadesRecibidasPorArte] = useState<Map<number, string>>(new Map());
   useEffect(() => {
-    if (showConfirmarRecibidas && tarea.num_impresiones != null) {
+    if (!showConfirmarRecibidas) return;
+    if (avisoImpresion && avisoImpresion.artes.length > 0) {
+      const m = new Map<number, string>();
+      for (const a of avisoImpresion.artes) {
+        if (a.pruebaColorId != null) m.set(a.pruebaColorId, String(a.numImpresiones));
+      }
+      setCantidadesRecibidasPorArte(m);
+    } else if (tarea.num_impresiones != null) {
       setCantidadRecibidasInput(String(tarea.num_impresiones));
     }
-  }, [showConfirmarRecibidas, tarea.num_impresiones]);
+  }, [showConfirmarRecibidas, tarea.num_impresiones, avisoImpresion]);
+  const setCantidadRecibidaArte = (pruebaId: number, valor: string) => {
+    setCantidadesRecibidasPorArte(prev => {
+      const next = new Map(prev);
+      next.set(pruebaId, valor);
+      return next;
+    });
+  };
   const handleMarcarRecibida = async (cantidad: number) => {
     const campaniaId = campaniaIdEfectivo;
     if (!campaniaId) return;
@@ -3338,7 +3355,34 @@ function AtenderTareaModal({
       const evidenciaPrev = (() => {
         try { return tarea.evidencia ? JSON.parse(tarea.evidencia) : {}; } catch { return {}; }
       })();
-      const evidenciaNueva = JSON.stringify({ ...evidenciaPrev, num_recibidas: cantidad });
+      // Jos 2026-12-07: multi-arte. Calcular faltantes por arte desde el
+      // map de cantidadesRecibidasPorArte. Si al menos un arte tiene
+      // faltantes se crea tarea "Recepcion Faltantes" (tipo Recepcion con
+      // evidencia.tipo='recepcion_faltantes' y faltantesPorArte[]), igual
+      // al flujo del Gestor de Artes para no inventar un tipo nuevo.
+      const esMultiArte = !!(avisoImpresion && avisoImpresion.artes.length > 0);
+      let total = typeof tarea.num_impresiones === 'number' ? tarea.num_impresiones : null;
+      let totalRecibidas = cantidad;
+      let faltantesPorArte: Array<{ arte: string; cantidad: number }> = [];
+      if (esMultiArte && avisoImpresion) {
+        total = 0;
+        totalRecibidas = 0;
+        for (const a of avisoImpresion.artes) {
+          if (a.pruebaColorId == null) continue;
+          const sol = a.numImpresiones;
+          const rec = Math.max(0, Number(cantidadesRecibidasPorArte.get(a.pruebaColorId) ?? sol));
+          total += sol;
+          totalRecibidas += rec;
+          if (rec < sol && a.arte) {
+            faltantesPorArte.push({ arte: a.arte, cantidad: sol - rec });
+          }
+        }
+      }
+      const evidenciaNueva = JSON.stringify({
+        ...evidenciaPrev,
+        num_recibidas: totalRecibidas,
+        ...(esMultiArte ? { recibidasPorArte: Array.from(cantidadesRecibidasPorArte.entries()).map(([id, v]) => ({ pruebaColorId: id, cantidad: Number(v) || 0 })) } : {}),
+      });
       // Jos 2026-11-30: terminal unificado 'Atendido' en los 3 flujos de
       // revisión de artes. Antes la Recepción se cerraba con 'Finalizada'
       // mientras el resto del flujo PC/RA/Gestor ya usaba 'Atendido'.
@@ -3346,12 +3390,37 @@ function AtenderTareaModal({
         estatus: 'Atendido',
         evidencia: evidenciaNueva,
       });
-      // Jos 2026-11-27: si llegó parcial (cantidad < num_impresiones) crear
-      // una NUEVA tarea Recepción esperando las faltantes. Así el flujo no
-      // pierde las impresiones no recibidas: se encadenan Recepciones hasta
-      // completar el total original.
-      const total = typeof tarea.num_impresiones === 'number' ? tarea.num_impresiones : null;
-      if (total !== null && cantidad < total) {
+      // Si hay faltantes (multi-arte) crear la Recepcion Faltantes.
+      if (faltantesPorArte.length > 0 && total !== null && totalRecibidas < total) {
+        const totalFaltantes = total - totalRecibidas;
+        const detallesFaltantes = faltantesPorArte.map(f =>
+          `- ${f.arte.split('/').pop() || 'Sin arte'}: ${f.cantidad}`
+        ).join('\n');
+        const identificador = `#${tarea.id}`;
+        const evidenciaFaltantes = JSON.stringify({
+          tipo: 'recepcion_faltantes',
+          faltantesPorArte,
+          totalFaltantes,
+          ...(evidenciaPrev?.guia_pdf ? { guia_pdf: evidenciaPrev.guia_pdf } : {}),
+        });
+        try {
+          await campanasService.createTarea(campaniaId, {
+            titulo: `Recepción Faltantes - ${identificador}`,
+            descripcion: `Tarea de recepción de impresiones faltantes.\n\nImpresiones solicitadas: ${totalFaltantes}\n\nDetalle por arte:\n${detallesFaltantes}\n\nPor favor registra la cantidad de impresiones recibidas.`,
+            tipo: 'Recepción',
+            asignado: tarea.asignado || undefined,
+            id_asignado: tarea.id_asignado || undefined,
+            ids_reservas: tarea.ids_reservas || undefined,
+            evidencia: evidenciaFaltantes,
+            contenido: tarea.contenido || undefined,
+            num_impresiones: totalFaltantes,
+          });
+        } catch (e) {
+          console.error('[pruebas-color] crear Recepción Faltantes falló:', e);
+        }
+      } else if (!esMultiArte && total !== null && cantidad < total) {
+        // Single-arte legacy: comportamiento anterior (crear Recepcion
+        // pendiente simple). Nos mantenemos compatibles con tareas viejas.
         const faltantes = total - cantidad;
         try {
           await campanasService.createTarea(campaniaId, {
@@ -5147,32 +5216,87 @@ function AtenderTareaModal({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-sm rounded-lg border shadow-xl ${isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-100' : 'bg-white border-gray-200 text-gray-900'}`}
+            className={`w-full ${avisoImpresion && avisoImpresion.artes.length > 0 ? 'max-w-md' : 'max-w-sm'} rounded-lg border shadow-xl max-h-[85vh] flex flex-col ${isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-100' : 'bg-white border-gray-200 text-gray-900'}`}
           >
             <div className="p-4 border-b border-current/10">
               <h3 className="text-sm font-semibold">Confirmar recepción</h3>
               <p className={`text-xs mt-0.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-                Registra cuántas impresiones llegaron. Se guarda al finalizar la tarea.
+                {avisoImpresion && avisoImpresion.artes.length > 0
+                  ? 'Captura cuántas impresiones llegaron por cada arte. Si falta alguna se crea una Recepción Faltantes automáticamente.'
+                  : 'Registra cuántas impresiones llegaron. Se guarda al finalizar la tarea.'}
               </p>
             </div>
-            <div className="p-4 space-y-3">
-              {tarea.num_impresiones != null && (
-                <div className={`text-xs ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-                  Solicitadas: <span className="font-semibold">{tarea.num_impresiones}</span>
-                </div>
+            <div className="p-4 space-y-3 overflow-y-auto">
+              {avisoImpresion && avisoImpresion.artes.length > 0 ? (
+                // Multi-arte: un input por cada arte.
+                avisoImpresion.artes.map((arte, idx) => {
+                  const pid = arte.pruebaColorId;
+                  const sol = arte.numImpresiones;
+                  const recStr = (pid != null ? cantidadesRecibidasPorArte.get(pid) : undefined) ?? String(sol);
+                  const recNum = Number(recStr);
+                  const invalido = recStr.trim() === '' || Number.isNaN(recNum) || recNum < 0;
+                  const faltan = !invalido && recNum < sol ? sol - recNum : 0;
+                  return (
+                    <div
+                      key={pid ?? idx}
+                      className={`rounded-lg p-2.5 border space-y-2 ${isDark ? 'bg-zinc-800/40 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {arte.arte && (
+                          <img src={arte.arte} alt={arte.nombreArte || ''} className={`shrink-0 w-12 h-12 rounded border object-contain ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-300'}`} />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                            {arte.version ? `v${arte.version}` : ''}
+                            {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
+                            {!arte.version && !arte.nombreArte ? `Arte #${pid}` : ''}
+                          </div>
+                          <div className={`text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+                            Solicitadas: <span className="font-semibold">{sol}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <label className="block">
+                        <span className={`text-[11px] font-medium ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Impresiones recibidas</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={recStr}
+                          onChange={(e) => pid != null && setCantidadRecibidaArte(pid, e.target.value)}
+                          disabled={recibiendoRecepcion}
+                          className={`mt-1 w-full px-2.5 py-1.5 rounded border text-sm ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300'} focus:outline-none focus:ring-2 focus:ring-emerald-500/50`}
+                        />
+                      </label>
+                      {faltan > 0 && (
+                        <div className={`text-[10px] font-medium ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                          Faltan {faltan} — se incluirá en Recepción Faltantes
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              ) : (
+                // Single-arte legacy
+                <>
+                  {tarea.num_impresiones != null && (
+                    <div className={`text-xs ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+                      Solicitadas: <span className="font-semibold">{tarea.num_impresiones}</span>
+                    </div>
+                  )}
+                  <label className="block">
+                    <span className="text-xs font-medium">Impresiones recibidas</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={cantidadRecibidasInput}
+                      onChange={(e) => setCantidadRecibidasInput(e.target.value)}
+                      disabled={recibiendoRecepcion}
+                      autoFocus
+                      className={`mt-1 w-full px-3 py-2 rounded border text-sm ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300'} focus:outline-none focus:ring-2 focus:ring-emerald-500/50`}
+                    />
+                  </label>
+                </>
               )}
-              <label className="block">
-                <span className="text-xs font-medium">Impresiones recibidas</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={cantidadRecibidasInput}
-                  onChange={(e) => setCantidadRecibidasInput(e.target.value)}
-                  disabled={recibiendoRecepcion}
-                  autoFocus
-                  className={`mt-1 w-full px-3 py-2 rounded border text-sm ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300'} focus:outline-none focus:ring-2 focus:ring-emerald-500/50`}
-                />
-              </label>
             </div>
             <div className="p-3 border-t border-current/10 flex items-center justify-end gap-2">
               <button
@@ -5185,9 +5309,20 @@ function AtenderTareaModal({
               </button>
               <button
                 type="button"
-                disabled={recibiendoRecepcion || cantidadRecibidasInput.trim() === '' || Number.isNaN(Number(cantidadRecibidasInput)) || Number(cantidadRecibidasInput) < 0}
+                disabled={(() => {
+                  if (recibiendoRecepcion) return true;
+                  if (avisoImpresion && avisoImpresion.artes.length > 0) {
+                    for (const a of avisoImpresion.artes) {
+                      if (a.pruebaColorId == null) continue;
+                      const s = cantidadesRecibidasPorArte.get(a.pruebaColorId) ?? String(a.numImpresiones);
+                      if (s.trim() === '' || Number.isNaN(Number(s)) || Number(s) < 0) return true;
+                    }
+                    return false;
+                  }
+                  return cantidadRecibidasInput.trim() === '' || Number.isNaN(Number(cantidadRecibidasInput)) || Number(cantidadRecibidasInput) < 0;
+                })()}
                 onClick={async () => {
-                  const cantidad = Number(cantidadRecibidasInput);
+                  const cantidad = Number(cantidadRecibidasInput) || 0;
                   await handleMarcarRecibida(cantidad);
                   setShowConfirmarRecibidas(false);
                 }}
