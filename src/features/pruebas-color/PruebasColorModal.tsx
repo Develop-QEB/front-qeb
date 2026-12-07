@@ -2305,6 +2305,10 @@ function TareasAsociadasSection({
     seguimientoTareaId: number;
   };
   const artesElegiblesPedido = useMemo((): ArteElegiblePedido[] => {
+    // Jos 2026-12-07: el bloque "Pedido de impresion" SOLO aplica al flujo
+    // de Prueba de Color. En Revision Anticipada no hay impresion, asi que
+    // no debe aparecer el bloque ni los checkboxes.
+    if (prueba.tipo === 'revision_anticipada') return [];
     // Jos 2026-12-07: solo los Seguimientos YA FINALIZADOS (Atendido) habilitan
     // sus artes para Pedido de impresion. Mientras esten Pendientes el asesor
     // esta validando con el cliente — los checkboxes no deben activarse hasta
