@@ -2527,7 +2527,9 @@ function TareasAsociadasSection({
           // multi-carpeta; el submodal pintara acordeones por articulo.
           carpetaInfo={null}
           carpetasInfo={(() => {
-            // Juntar carpetas unicas de los seleccionados.
+            // Juntar carpetas unicas de los seleccionados. Jos 2026-12-07:
+            // siempre pasar el array (aunque sea 1 sola carpeta) para que
+            // el submodal pinte el acordeon con el nombre del articulo.
             const map = new Map<number, { id: number; nombre: string; enlaceInterno: string | null }>();
             for (const e of artesElegiblesPedido) {
               if (!selPedido.has(e.prueba.id)) continue;
@@ -2536,7 +2538,7 @@ function TareasAsociadasSection({
                 map.set(e.carpetaId, { id: e.carpetaId, nombre: e.carpetaNombre || `Artículo #${e.carpetaId}`, enlaceInterno: null });
               }
             }
-            return map.size > 1 ? Array.from(map.values()) : undefined;
+            return map.size > 0 ? Array.from(map.values()) : undefined;
           })()}
           isDark={isDark}
           onClose={() => setShowPedidoAfuera(false)}
@@ -5279,23 +5281,12 @@ function PedidoImpresionSubmodal({
         evidencia: primerArte.archivo || undefined,
         contenido: JSON.stringify(contenido),
       });
-      // Jos 2026-11-12: la tarea Seguimiento ya cumplió su función (el
-      // asesor confirmó que el cliente aprobó y mandamos a imprimir), la
-      // cerramos automáticamente. Es tolerante al fallo porque el usuario
-      // puede cerrarla a mano después si algo truena.
-      // Jos 2026-12-07: tareaSeguimientoIds (plural) cubre el caso de la
-      // vista fuera del modal, donde los artes pueden venir de varias
-      // Seguimientos pendientes. Fallback al legacy singular.
-      const seguimientosACerrar = (tareaSeguimientoIds && tareaSeguimientoIds.length > 0)
-        ? tareaSeguimientoIds
-        : (tareaSeguimientoId ? [tareaSeguimientoId] : []);
-      for (const sid of seguimientosACerrar) {
-        try {
-          await campanasService.updateTarea(campaniaId, sid, { estatus: 'Atendido' });
-        } catch (e) {
-          console.error('No se pudo marcar la tarea Seguimiento como Atendido:', e);
-        }
-      }
+      // Jos 2026-12-07: ya NO se marcan las Seguimientos como Atendido
+      // automáticamente al crear el pedido. El asesor debe finalizar cada
+      // Seguimiento manualmente desde su propio botón "Finalizar" en el
+      // modal (la UI de checkboxes ya exige que esten Atendidas para poder
+      // llegar a crear el pedido, pero si queda alguna sin finalizar el
+      // usuario la cierra individualmente).
       // Jos 2026-11-12: tras crear el pedido, refrescar las listas de tareas
       // para que la tarea nueva (tipo 'Impresion') aparezca sin recargar.
       queryClient.invalidateQueries({ queryKey: ['tareas-campana', campaniaId] });
@@ -5389,9 +5380,10 @@ function PedidoImpresionSubmodal({
                 </div>
               );
             };
-            // Multi-carpeta: agrupar artes por carpeta y pintar un acordeon
-            // (nombre articulo + enlace interno + sus artes) por cada una.
-            if (carpetasInfo && carpetasInfo.length > 1) {
+            // Jos 2026-12-07: SIEMPRE pintar acordeones por articulo, aunque
+            // sea 1 sola carpeta. Antes solo lo hacia con >1 carpeta y el
+            // flujo single-carpeta quedaba plano sin identificar el articulo.
+            if (carpetasInfo && carpetasInfo.length > 0) {
               const porCarpeta = new Map<number, PruebaColor[]>();
               for (const p of pruebasAImprimir) {
                 if (p.carpeta_id == null) continue;
