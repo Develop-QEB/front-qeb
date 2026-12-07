@@ -3889,6 +3889,63 @@ function AtenderTareaModal({
             </div>
           )}
 
+          {/* Jos 2026-12-07: Impresion/Recepcion multi-arte sin carpetas —
+              fallback cuando la tarea no guardo carpetas[] en contenido.
+              Pinta la lista plana de artes para no dejar al usuario viendo
+              solo el representante. Cuando SI hay carpetas, los artes salen
+              dentro de cada acordeon y este bloque queda oculto. */}
+          {carpetasInfo.length === 0 && avisoImpresion && avisoImpresion.artes.length > 0 && (
+            <div className={`rounded-xl p-3 border space-y-3 ${isDark ? 'bg-indigo-500/5 border-indigo-500/30' : 'bg-indigo-50/70 border-indigo-200'}`}>
+              <div className={`text-xs font-semibold uppercase tracking-wider flex items-center gap-2 ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>
+                <Printer className="h-3.5 w-3.5" />
+                {avisoImpresion.artes.length} {avisoImpresion.artes.length === 1 ? 'arte' : 'artes'} · {tarea.tipo === 'Recepción' ? 'impresiones a recibir' : 'impresiones solicitadas'}
+              </div>
+              <div className="space-y-2">
+                {avisoImpresion.artes.map((arte, idx) => (
+                  <div
+                    key={arte.pruebaColorId ?? idx}
+                    className={`rounded-lg p-2.5 border flex items-start gap-2.5 ${isDark ? 'bg-zinc-900/40 border-zinc-700' : 'bg-white border-gray-200'}`}
+                  >
+                    {arte.arte && (
+                      <button
+                        type="button"
+                        onClick={() => setLightboxArteBatch({
+                          url: arte.arte!,
+                          label: `${arte.version ? `v${arte.version}` : ''}${arte.nombreArte ? ` · ${arte.nombreArte}` : ''}`.trim() || `Arte #${arte.pruebaColorId}`,
+                        })}
+                        className={`relative shrink-0 w-16 h-16 rounded border overflow-hidden ${isDark ? 'border-zinc-700 bg-zinc-800' : 'border-gray-300 bg-gray-50'}`}
+                        title="Ver arte en grande"
+                      >
+                        <img src={arte.arte} alt={arte.nombreArte || ''} className="w-full h-full object-contain" />
+                      </button>
+                    )}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className={`text-xs font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
+                        {arte.version ? `v${arte.version}` : ''}
+                        {arte.nombreArte ? ` · ${arte.nombreArte}` : ''}
+                        {!arte.version && !arte.nombreArte ? `Arte #${arte.pruebaColorId}` : ''}
+                      </div>
+                      <div className={`text-[11px] ${isDark ? 'text-indigo-200' : 'text-indigo-700'}`}>
+                        {tarea.tipo === 'Recepción' ? 'Impresiones a recibir' : 'Impresiones solicitadas'}: <span className="font-semibold">{arte.numImpresiones}</span>
+                      </div>
+                      {arte.arte && (
+                        <a
+                          href={arte.arte}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={arte.nombreArte || `arte-${arte.pruebaColorId}`}
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border ${isDark ? 'border-emerald-500/50 text-emerald-100 bg-emerald-500/10 hover:bg-emerald-500/20' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'}`}
+                        >
+                          <Download className="h-3 w-3" /> Descargar arte
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Jos 2026-11-27: Seguimiento batch — lista de N artes aprobados.
               Al Finalizar la tarea, el back aprueba las N pruebas de una vez
               (onFinalizarTareaSeguimiento itera pruebaColorIds).
