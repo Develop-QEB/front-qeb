@@ -2207,23 +2207,31 @@ function TareasAsociadasSection({
   // (incluido el salto de 282087 → 282092). Se resetea cuando vuelve a null.
   const consumedInitialTareaIdRef = useRef<number | null>(null);
   const [openTareaId, setOpenTareaId] = useState<number | null>(null);
-  useEffect(() => {
-    if (initialTareaId == null) {
-      consumedInitialTareaIdRef.current = null;
-      return;
-    }
-    if (consumedInitialTareaIdRef.current !== initialTareaId) {
-      consumedInitialTareaIdRef.current = initialTareaId;
-      setOpenTareaId(initialTareaId);
-      onInitialTareaIdConsumed?.(initialTareaId);
-    }
-  }, [initialTareaId]);
-
   const tareasQuery = useQuery({
     queryKey: ['pruebas-color', 'tareas', pruebaId],
     queryFn: () => pruebasColorService.listarTareas(pruebaId),
     staleTime: 10_000,
   });
+
+  // Jos 2026-12-08: auto-abrir el submodal cuando llega un deep-link
+  // (initialTareaId). SOLO el TareasAsociadasSection cuya lista de tareas
+  // CONTIENE realmente la tarea la consume; el resto no la marca como
+  // consumida. Sin esto, cualquier otra prueba de la propuesta "consumia"
+  // el id (porque su useEffect corria con solo [initialTareaId]) y la
+  // prueba correcta ya recibia undefined, dejando el submodal sin abrir.
+  useEffect(() => {
+    if (initialTareaId == null) {
+      consumedInitialTareaIdRef.current = null;
+      return;
+    }
+    if (consumedInitialTareaIdRef.current === initialTareaId) return;
+    const tareas = tareasQuery.data;
+    if (!tareas) return;
+    if (!tareas.some(t => t.id === initialTareaId)) return;
+    consumedInitialTareaIdRef.current = initialTareaId;
+    setOpenTareaId(initialTareaId);
+    onInitialTareaIdConsumed?.(initialTareaId);
+  }, [initialTareaId, tareasQuery.data]);
 
   const resolver = useMutation({
     mutationFn: ({ tareaId, accion, comentario, archivo_adjunto, enlace_adjunto, pruebaIdObjetivo }: {
