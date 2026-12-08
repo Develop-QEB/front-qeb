@@ -1725,7 +1725,11 @@ const rolePermissions: Partial<Record<UserRole, Partial<RolePermissions>>> = {
     canSeeClientes: false,
     canSeeProveedores: false,
     canSeeSolicitudes: false,
-    canSeePropuestas: false,
+    // Jos 2026-12-08: Diseño debe poder ver el módulo de Propuestas para
+    // atender tareas de PC/RA originadas antes de que la propuesta pase a
+    // campaña (el flujo de notificaciones ya lo deep-linkeaba, pero Diseño
+    // antes no tenia el menu y se confundia al no encontrar donde estaba).
+    canSeePropuestas: true,
     canSeeCampanas: true,
     canSeeInventarios: false,
     canSeeAdminUsuarios: false,
