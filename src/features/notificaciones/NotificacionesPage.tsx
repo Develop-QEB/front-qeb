@@ -1611,16 +1611,37 @@ function isGestionArtesTarea(tipo?: string | null): boolean {
 
 // Las tareas "Revisión de artes" generadas desde el modulo de prueba de color
 // NO pertenecen al flujo de gestion de artes de campaña — se consumen desde el
-// modal de prueba de color (de propuesta o campaña). Las identificamos por el
-// prefijo del titulo que les asigna crearTareaRevisionArte en el back.
+// modal de prueba de color (de propuesta o campaña).
 // Feedback Jos 2026-10-06: abrir estas tareas enviaba al gestor de artes modo
 // campaña aunque la prueba se originó en propuesta, lo cual confundia porque
 // el arte no se mostraba y la "campaña" aún no estaba lista para ese flujo.
-function isPruebaColorRevisionTarea(tipo?: string | null, titulo?: string | null): boolean {
+// Jos 2026-12-08: regresion — las tareas batch de RA con titulo nuevo
+// "Revisión de N artes (M artículos) - Propuesta #X" ya no contenian "prueba
+// de color" y caian al Gestor de Artes. Ahora detectamos primero por
+// contenido.origen o pruebaColorIds, con fallback a titulo.
+function isPruebaColorRevisionTarea(
+  tipo?: string | null,
+  titulo?: string | null,
+  contenido?: string | null,
+): boolean {
   if (tipo !== 'Revisión de artes') return false;
-  if (!titulo) return false;
-  const t = titulo.toLowerCase();
-  return t.includes('prueba de color');
+  // 1) Señal canonica: contenido JSON del back marca el origen.
+  if (contenido) {
+    try {
+      const c = JSON.parse(contenido);
+      if (c?.origen === 'prueba_color_revision') return true;
+      if (Array.isArray(c?.pruebaColorIds) && c.pruebaColorIds.length > 0) return true;
+      if (Number.isFinite(Number(c?.pruebaColorId))) return true;
+    } catch { /* ignore */ }
+  }
+  // 2) Fallback por titulo: las tareas de PC/RA siempre contienen
+  // "- Propuesta #" o "prueba de color"; las del Gestor no.
+  if (titulo) {
+    const t = titulo.toLowerCase();
+    if (t.includes('prueba de color')) return true;
+    if (t.includes('- propuesta #')) return true;
+  }
+  return false;
 }
 
 // Tarea de Seguimiento de prueba de color — misma logica: se consume desde
@@ -1805,7 +1826,7 @@ function hasNavigationRoute(tarea: Notificacion): boolean {
   // (abre modal, no gestor). Chequear antes del gate generico de Gestion de Artes
   // porque isGestionArtesTarea('Revisión de artes') es true y bloquearia el
   // caso propuesta-sin-campania.
-  if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo) || isPruebaColorSeguimientoTarea(tarea.tipo)) && (tarea.id_propuesta || tarea.campania_id)) {
+  if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo, tarea.contenido) || isPruebaColorSeguimientoTarea(tarea.tipo)) && (tarea.id_propuesta || tarea.campania_id)) {
     return true;
   }
   // Notificacion de cambio de estatus de prueba de color (incluye rechazo).
@@ -1838,7 +1859,7 @@ function getNavigationLabel(tipo: string, tipoTarea?: string, campaniaId?: numbe
     return 'Ver Gestión de Artes';
   }
   // Prueba de color (Revisión o Seguimiento o Notificacion de estatus) → abrir modal.
-  if (isPruebaColorRevisionTarea(tipoTarea, titulo) || isPruebaColorSeguimientoTarea(tipoTarea) || isPruebaColorNotificacionTarea(tipoTarea)) {
+  if (isPruebaColorRevisionTarea(tipoTarea, titulo, contenido) || isPruebaColorSeguimientoTarea(tipoTarea) || isPruebaColorNotificacionTarea(tipoTarea)) {
     return 'Ver Prueba de Color';
   }
   // Impresión/Recepción originadas desde Prueba de Color (contienen pruebaColorId):
@@ -1957,7 +1978,7 @@ function getDirectNavigationPath(tipo: string, id: number, titulo: string, tipoT
   // Si la prueba todavia vive en propuesta (propuestaId > 0), ir a /propuestas
   // y abrir modal con pruebaId. Si ya avanzo a campaña, ir a /campanas/:id con
   // query param que detona el modal. Feedback Jos 2026-10-06.
-  if (isPruebaColorRevisionTarea(tipoTarea, titulo) || isPruebaColorSeguimientoTarea(tipoTarea)) {
+  if (isPruebaColorRevisionTarea(tipoTarea, titulo, contenido) || isPruebaColorSeguimientoTarea(tipoTarea)) {
     if (propuestaId) {
       return `/propuestas?viewId=${propuestaId}&pruebaColorTareaId=${tareaId || id}`;
     }
@@ -2936,7 +2957,7 @@ function TaskDrawer({
     // propuesta o campaña + id de la TAREA para que el modal haga deep-link al submodal
     // específico. Sin este branch el handler caía sin llamar onNavigate, o pasaba el id
     // de la propuesta como tareaId (feedback Akary 2026-11-13: "no me abrio el modal de la tarea").
-    if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorNotificacionTarea(tarea.tipo) || isPruebaColorImpresionORecepcionTarea(tarea.tipo, tarea.contenido))) {
+    if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo, tarea.contenido) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorNotificacionTarea(tarea.tipo) || isPruebaColorImpresionORecepcionTarea(tarea.tipo, tarea.contenido))) {
       const propId = tarea.id_propuesta ? parseInt(tarea.id_propuesta) : NaN;
       if (!isNaN(propId)) {
         onNavigate(getDirectNavigationPath('propuesta', propId, tarea.titulo || '', tarea.tipo || undefined, tarea.campania_id, propId, tarea.id, tarea.contenido));
@@ -5029,7 +5050,7 @@ export function NotificacionesPage() {
                                   return;
                                 }
                                 // Pruebas de Color: deep-link al submodal de la tarea específica.
-                                if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorNotificacionTarea(tarea.tipo) || isPruebaColorImpresionORecepcionTarea(tarea.tipo, tarea.contenido))) {
+                                if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo, tarea.contenido) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorNotificacionTarea(tarea.tipo) || isPruebaColorImpresionORecepcionTarea(tarea.tipo, tarea.contenido))) {
                                   const propId = tarea.id_propuesta ? parseInt(tarea.id_propuesta) : NaN;
                                   if (!isNaN(propId)) {
                                     navigate(getDirectNavigationPath('propuesta', propId, tarea.titulo || '', tarea.tipo || undefined, tarea.campania_id, propId, tarea.id, tarea.contenido));
