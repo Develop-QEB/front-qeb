@@ -1546,23 +1546,31 @@ export function PropuestasPage() {
     if (viewIdParam) {
       const id = parseInt(viewIdParam, 10);
       if (!isNaN(id)) {
-        // Fetch propuesta y abrir el modal correspondiente.
-        propuestasService.getById(id).then((propuesta) => {
+        // Jos 2026-12-08: cuando el deep-link viene de una tarea de Prueba
+        // de Color / Revision Anticipada, abrir el modal SIN pasar por
+        // propuestasService.getById(). El rol Diseño no tiene permiso en
+        // GET /propuestas/:id y el .catch silenciaba el 403: resultado era
+        // que llegaba a /propuestas y el modal nunca abria. El modal
+        // interno (PruebasColorModal) solo necesita el propuestaId para
+        // hacer sus propios fetches de pruebas/tareas con endpoints que
+        // Diseño si puede llamar.
+        if (pruebaColorTareaId || pruebaColorNuevaScIdParam) {
+          const stubPropuesta = { id, nombre_campania: null } as unknown as Propuesta;
           if (pruebaColorNuevaScIdParam) {
-            // Jos 2026-10-12: abrir en tab 'pruebas' con el acordeon del
-            // circuito expandido para que vea la prueba rechazada primero;
-            // desde la card rechazada hay boton 'Subir nueva version'.
             const scId = parseInt(pruebaColorNuevaScIdParam, 10);
             setPruebaColorInitialScId(Number.isFinite(scId) ? scId : undefined);
             setPruebaColorInitialTab('pruebas');
-            setPruebaColorPropuesta(propuesta);
           } else if (pruebaColorTareaId) {
             setPruebaColorInitialScId(undefined);
             setPruebaColorInitialTab(undefined);
             const parsed = parseInt(pruebaColorTareaId, 10);
             setPruebaColorInitialTareaId(Number.isFinite(parsed) ? parsed : undefined);
-            setPruebaColorPropuesta(propuesta);
-          } else {
+          }
+          setPruebaColorPropuesta(stubPropuesta);
+        } else {
+          // Flujo normal: abrir modal de Asignar Inventario (requiere
+          // getById para validar status).
+          propuestasService.getById(id).then((propuesta) => {
             // Guard: no abrir el modal de Asignar Inventario si la propuesta
             // ya paso a ventas (caso Oral B 30-oct-2026). El modal permitia
             // agregar circuitos y las reservas nacian 'Reservado' colgadas,
@@ -1573,8 +1581,8 @@ export function PropuestasPage() {
             }
             setSelectedPropuestaForAssign(propuesta);
             setShowAssignModal(true);
-          }
-        }).catch(console.error);
+          }).catch(console.error);
+        }
       }
       setSearchParams({}, { replace: true });
     } else if (searchParam) {
