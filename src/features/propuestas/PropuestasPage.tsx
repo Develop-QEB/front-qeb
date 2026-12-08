@@ -1516,6 +1516,11 @@ export function PropuestasPage() {
   const [approvePropuesta, setApprovePropuesta] = useState<Propuesta | null>(null);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [pruebaColorPropuesta, setPruebaColorPropuesta] = useState<Propuesta | null>(null);
+  // Jos 2026-12-08: marca si el modal se abrió desde un deep-link de tarea
+  // PC/RA (no desde clic normal en una fila). Si así fue, al cerrar el modal
+  // mandamos a /notificaciones — el usuario (p.ej. rol Diseño) no venia a
+  // explorar propuestas: venia a atender esa tarea y vuelve al drawer.
+  const [pruebaColorAbiertoDesdeDeepLink, setPruebaColorAbiertoDesdeDeepLink] = useState(false);
   // Jos 2026-10-12: cuando la propuesta se abre desde la tarea de rechazo
   // de prueba de color, abrimos el modal directo en el formulario de nueva
   // solicitud con el circuito original preseleccionado para subir v2.
@@ -1566,6 +1571,7 @@ export function PropuestasPage() {
             const parsed = parseInt(pruebaColorTareaId, 10);
             setPruebaColorInitialTareaId(Number.isFinite(parsed) ? parsed : undefined);
           }
+          setPruebaColorAbiertoDesdeDeepLink(true);
           setPruebaColorPropuesta(stubPropuesta);
         } else {
           // Flujo normal: abrir modal de Asignar Inventario (requiere
@@ -3059,10 +3065,17 @@ export function PropuestasPage() {
         <PruebasColorModal
           isOpen={!!pruebaColorPropuesta}
           onClose={() => {
+            const veniaDeDeepLink = pruebaColorAbiertoDesdeDeepLink;
             setPruebaColorPropuesta(null);
             setPruebaColorInitialScId(undefined);
             setPruebaColorInitialTab(undefined);
             setPruebaColorInitialTareaId(undefined);
+            setPruebaColorAbiertoDesdeDeepLink(false);
+            // Jos 2026-12-08: si el modal se abrio desde un deep-link de
+            // tarea PC/RA (p.ej. rol Diseño que ni siquiera tiene acceso
+            // al modulo de Propuestas en el sidebar) al cerrar lo mandamos
+            // de regreso a /notificaciones — no venia a explorar propuestas.
+            if (veniaDeDeepLink) navigate('/notificaciones');
           }}
           propuestaId={pruebaColorPropuesta.id}
           contextoNombre={pruebaColorPropuesta.nombre_campania || undefined}
