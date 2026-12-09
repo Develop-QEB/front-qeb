@@ -61,7 +61,7 @@ const PUESTOS_POR_AREA: Record<string, string[]> = {
   'Direccion Comercial Aeropuerto': [
     'Director Comercial Aeropuerto',
     'Gerente Comercial Aeropuerto',
-    'Asesor Comercial (Aeropuerto)',
+    'Asesor Comercial Aeropuerto',
     'Analista de Aeropuerto',
   ],
   'Departamento de Trafico': [
@@ -74,14 +74,14 @@ const PUESTOS_POR_AREA: Record<string, string[]> = {
   ],
   'Direccion de Mercadotecnia': [
     'Director de Mercadotecnia',
-    'Coordinador de Diseno',
-    'Disenadores',
+    'Coordinador de Diseño',
+    'Diseñadores',
   ],
   'Compras': [
     'Compradores',
   ],
   'Operaciones': [
-    'Call Center (CON)',
+    'Call Center CON',
     'Director de Operaciones',
     'Gerente de Operaciones CON',
     'Gerentes de Operaciones Plazas (GDL y MTY)',
@@ -112,9 +112,9 @@ const PUESTOS_POR_AREA: Record<string, string[]> = {
     'Tecnico en Programacion Digital y WIFI',
   ],
   'Facturacion': [
-    'Coordinador de Facturacion y Cobranza',
+    'Coordinador de Facturación y Cobranza',
     'Mesa de Control',
-    'Analista de Facturacion y Cobranza',
+    'Analista de Facturación y Cobranza',
   ],
   'Mejora Continua': [
     'Mejora Continua',
