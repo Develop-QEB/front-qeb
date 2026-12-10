@@ -1242,6 +1242,18 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
   // (`sapDbArticulos` cae al ambiente): antes, navegar en ambiente UDC ocultaba
   // el mapa en TODAS las propuestas, no solo en las UDC.
   const esUDC = (((selectedClienteCuic as any)?.sap_database || propuesta?.sap_database || '') as string).toUpperCase() === 'UDC';
+  // UDC "tarifa por circuito": en pantalla la tarifa es el precio del circuito
+  // completo (costo = tarifa, NO tarifa x caras). En BD tarifa_publica se sigue
+  // guardando por cara (costo / caras) para que reportes, desposteo, BI, etc.
+  // (que hacen tarifa_publica x caras) no inflen el monto.
+  const udcTarifaBd = <T,>(data: T, ref?: { caras?: number | null; costo?: number | null }): T => {
+    const d = data as unknown as Record<string, unknown> | null;
+    if (!esUDC || !d || d.tarifa_publica == null) return data;
+    const nCaras = Number(d.caras ?? ref?.caras) || 0;
+    if (nCaras <= 0) return data;
+    const costo = Number(d.costo ?? ref?.costo ?? d.tarifa_publica) || 0;
+    return { ...d, tarifa_publica: costo / nCaras } as unknown as T;
+  };
   // Modo masivo (rango → una cara por periodo): solo al AGREGAR circuito.
   // Catorcena siempre; mensual solo UDC (aeropuerto, todo es mensual).
   // Con el switch APAGADO no hay Cat. fin: el circuito es de UN periodo
@@ -1711,7 +1723,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
           const circuitoLoad = parseCircuitoDigital(cara.articulo || '');
           const plazaDerivada = circuitoLoad ? circuitoLoad.plazaLabel : '';
           const tarifaBd = (Number(cara.caras) || 0) > 0
-            ? (Number(cara.costo) || 0) / (Number(cara.caras) || 1)
+            ? (esUDC ? (Number(cara.costo) || 0) : (Number(cara.costo) || 0) / (Number(cara.caras) || 1))
             : Number(cara.tarifa_publica) || 0;
           return {
             localId: `cara-${cara.id || idx}-${Date.now()}`,
@@ -2880,7 +2892,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
     }
 
     // Calcular costo como caras * tarifa_publica (inversión)
-    const costoCalculado = (newCara.caras || 0) * (newCara.tarifa_publica || 0);
+    const costoCalculado = esUDC ? (Number(newCara.tarifa_publica) || 0) : (newCara.caras || 0) * (newCara.tarifa_publica || 0);
 
     // Determine if this save is an RT/BF pair (bonificacion > 0 AND articuloBf selected AND article is neither CT/BF/CF/IM/especial)
     const primaryCodeUpper = (newCara.articulo || '').toUpperCase();
@@ -2990,7 +3002,10 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
             String(newCara.inicio_periodo || '').slice(0, 10) !== String(caraToEdit.inicio_periodo || '').slice(0, 10) ||
             String(newCara.fin_periodo || '').slice(0, 10) !== String(caraToEdit.fin_periodo || '').slice(0, 10);
           const articuloCambio = (newCara.articulo || '') !== (caraToEdit.articulo || '');
-          if (periodoCambio || articuloCambio) {
+          // UDC: si solo cambia el periodo, el backend MUEVE las reservas al periodo
+          // nuevo (no las libera), así que no hay nada que avisar ni quitar del estado.
+          const udcSoloPeriodo = esUDC && periodoCambio && !articuloCambio;
+          if (!udcSoloPeriodo && (periodoCambio || articuloCambio)) {
             const grupoLocal = caraToEdit.grupo_rt_bf
               ? caras.filter(c => c.grupo_rt_bf === caraToEdit.grupo_rt_bf)
               : [caraToEdit];
@@ -3100,7 +3115,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
               }
               bfIdToRemove = existingBfPair.id ?? null;
               bfLocalIdToRemove = existingBfPair.localId;
-              const createdBf = await propuestasService.createCara(propuesta.id, bfCaraData);
+              const createdBf = await propuestasService.createCara(propuesta.id, udcTarifaBd(bfCaraData));
               createdBfIdForRollback = createdBf.id;
               sessionNewCaraIdsRef.current.add(createdBf.id);
               newBfCaraItem = {
@@ -3154,7 +3169,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
             bfLocalIdToRemove = existingBfPair.localId;
           } else if (!existingBfPair && usePairMode && bfCaraData) {
             // Create new BF pair in DB
-            const createdBf = await propuestasService.createCara(propuesta.id, bfCaraData);
+            const createdBf = await propuestasService.createCara(propuesta.id, udcTarifaBd(bfCaraData));
             createdBfIdForRollback = createdBf.id;
             sessionNewCaraIdsRef.current.add(createdBf.id);
             newBfCaraItem = {
@@ -3375,7 +3390,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
         // Create BF cara FIRST (so backend can look it up when evaluating RT auth)
         let createdBfItem: CaraItem | null = null;
         if (bfCaraData) {
-          const createdBf = await propuestasService.createCara(propuesta.id, bfCaraData);
+          const createdBf = await propuestasService.createCara(propuesta.id, udcTarifaBd(bfCaraData));
           createdBfIdForRollback = createdBf.id;
           createdBfItem = {
             localId: `cara-${createdBf.id}`,
@@ -3410,7 +3425,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
         }
 
         // Create RT cara after BF (so backend auth lookup finds BF pair)
-        const createdCara = await propuestasService.createCara(propuesta.id, caraData);
+        const createdCara = await propuestasService.createCara(propuesta.id, udcTarifaBd(caraData));
         const newCaraItem: CaraItem = {
           ...newCara,
           id: createdCara.id,
@@ -3689,7 +3704,10 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
         const validIds = new Set(caras.map(c => c.id).filter((id): id is number => Boolean(id)));
         const carasArray = Array.from(modifiedCaras.entries())
           .filter(([caraId]) => validIds.has(caraId))
-          .map(([caraId, data]) => ({ caraId, data }));
+          .map(([caraId, data]) => {
+            const ref = caras.find(c => c.id === caraId);
+            return { caraId, data: udcTarifaBd(data, ref ? { caras: ref.caras, costo: ref.costo } : undefined) };
+          });
 
         const result = await propuestasService.bulkUpdateCaras(propuesta.id, carasArray);
 
@@ -9683,7 +9701,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                         <div className="flex items-center justify-between text-xs">
                           <span className={`${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Inversión (Tarifa Cliente):</span>
                           <span className={`${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                            {newCara.caras} {(newCara.formato || '').toUpperCase().includes('PUENTE PEATONAL') ? 'puentes' : 'caras'} × {formatCurrency(newCara.tarifa_publica)} = <span className="text-emerald-400 font-medium">{formatCurrency((newCara.caras || 0) * (newCara.tarifa_publica || 0))}</span>
+                            {newCara.caras} {(newCara.formato || '').toUpperCase().includes('PUENTE PEATONAL') ? 'puentes' : 'caras'} × {formatCurrency(newCara.tarifa_publica)} = <span className="text-emerald-400 font-medium">{formatCurrency(esUDC ? (newCara.tarifa_publica || 0) : (newCara.caras || 0) * (newCara.tarifa_publica || 0))}</span>
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-xs">
@@ -9695,7 +9713,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                         <div className="flex items-center justify-between text-xs">
                           <span className={`${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Tarifa Efectiva:</span>
                           <span className={`${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                            {formatCurrency((newCara.caras || 0) * (newCara.tarifa_publica || 0))} ÷ {(newCara.caras || 0) + (newCara.bonificacion || 0)} = <span className="text-purple-400 font-medium">{formatCurrency(((newCara.caras || 0) + (newCara.bonificacion || 0)) > 0 ? ((newCara.caras || 0) * (newCara.tarifa_publica || 0)) / ((newCara.caras || 0) + (newCara.bonificacion || 0)) : 0)}</span>
+                            {formatCurrency(esUDC ? (newCara.tarifa_publica || 0) : (newCara.caras || 0) * (newCara.tarifa_publica || 0))} ÷ {(newCara.caras || 0) + (newCara.bonificacion || 0)} = <span className="text-purple-400 font-medium">{formatCurrency(((newCara.caras || 0) + (newCara.bonificacion || 0)) > 0 ? (esUDC ? (newCara.tarifa_publica || 0) : (newCara.caras || 0) * (newCara.tarifa_publica || 0)) / ((newCara.caras || 0) + (newCara.bonificacion || 0)) : 0)}</span>
                           </span>
                         </div>
                       </div>

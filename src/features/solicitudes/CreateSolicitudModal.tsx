@@ -1505,7 +1505,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     // Calculate descuento: if renta=100, bonif=10, then descuento is 10/(100+10) = 9.09%
     const totalCaras = newCara.renta + newCara.bonificacion;
     const descuento = totalCaras > 0 ? (newCara.bonificacion / totalCaras) : 0;
-    const precioTotal = newCara.tarifaPublica * newCara.renta;
+    // UDC: la tarifa capturada es el precio del circuito completo (las caras ya
+    // vienen contempladas en el costo neto), asi que NO se multiplica por caras.
+    const precioTotal = esUDC ? newCara.tarifaPublica : newCara.tarifaPublica * newCara.renta;
     // When BF pair: save tarifa efectiva (inversión ÷ total caras) instead of raw tarifa pública
     const hasBfPair = newCara.bonificacion > 0 && !!newCara.articuloBf;
     const tarifaToSave = (hasBfPair && totalCaras > 0)
@@ -2275,7 +2277,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
         nivel_socioeconomico: c.nse.join(','),
         formato: c.formato,
         costo: c.precioTotal,
-        tarifa_publica: c.tarifaPublica,
+        // UDC: en BD tarifa_publica sigue siendo por cara (costo / caras) para que
+        // los reportes que hacen tarifa_publica x caras no inflen el monto.
+        tarifa_publica: (esUDC && !treatAsBf && c.renta > 0) ? c.precioTotal / c.renta : c.tarifaPublica,
         inicio_periodo: c.periodoInicio,
         fin_periodo: c.periodoFin,
         // Para circuito: si la renta es < total del circuito, distribuir flujo/contraflujo
@@ -2485,6 +2489,10 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
 
       // Set caras from the fetched data
       if (editSolicitudData.caras && editSolicitudData.caras.length > 0) {
+        // UDC: la tarifa que se captura/muestra es la del circuito completo (= costo).
+        const solEsUDC = String(solSapDb || '').toUpperCase() === 'UDC'
+          || String(solCardCode || '').trim().toUpperCase().startsWith('UDC')
+          || String(cuicItem?.sap_database || '').toUpperCase() === 'UDC';
         const loadedCaras: CaraEntry[] = editSolicitudData.caras.map((cara, idx) => {
           const articulo = articulosData.find(a => a.ItemCode === cara.articulo) || {
             ItemCode: cara.articulo || '',
@@ -2560,7 +2568,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
             bonificacion: isBfCfArticle(cara.articulo)
               ? 0
               : (Number(cara.bonificacion) || 0),
-            tarifaPublica: (cara.caras || 0) > 0 ? (Number(cara.costo) || 0) / (cara.caras || 1) : Number(cara.tarifa_publica) || 0,
+            tarifaPublica: (cara.caras || 0) > 0
+              ? (solEsUDC ? (Number(cara.costo) || 0) : (Number(cara.costo) || 0) / (cara.caras || 1))
+              : Number(cara.tarifa_publica) || 0,
             tarifaEfectiva: Number(cara.tarifa_publica) || 0, // recalculated below with grupo_rt_bf
             descuento: Number(cara.descuento) || 0,
             precioTotal: Number(cara.costo) || 0,
@@ -3914,7 +3924,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                           <div className="flex items-center justify-between text-xs">
                             <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>Inversión (Tarifa Cliente):</span>
                             <span className={isDark ? 'text-zinc-300' : 'text-gray-700'}>
-                              {newCara.renta} {sing} × {formatCurrency(newCara.tarifaPublica)} = <span className="text-emerald-400 font-medium">{formatCurrency(newCara.renta * newCara.tarifaPublica)}</span>
+                              {esUDC
+                                ? <>Circuito ({newCara.renta} {sing}) = <span className="text-emerald-400 font-medium">{formatCurrency(newCara.tarifaPublica)}</span></>
+                                : <>{newCara.renta} {sing} × {formatCurrency(newCara.tarifaPublica)} = <span className="text-emerald-400 font-medium">{formatCurrency(newCara.renta * newCara.tarifaPublica)}</span></>}
                             </span>
                           </div>
                           <div className="flex items-center justify-between text-xs">
@@ -3929,7 +3941,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                     <div className="flex items-center justify-between text-xs">
                       <span className={isDark ? 'text-zinc-400' : 'text-gray-500'}>Tarifa Efectiva:</span>
                       <span className={isDark ? 'text-zinc-300' : 'text-gray-700'}>
-                        {formatCurrency(newCara.renta * newCara.tarifaPublica)} ÷ {newCara.renta + newCara.bonificacion} = <span className="text-purple-400 font-medium">{formatCurrency((newCara.renta * newCara.tarifaPublica) / (newCara.renta + newCara.bonificacion))}</span>
+                        {formatCurrency(esUDC ? newCara.tarifaPublica : newCara.renta * newCara.tarifaPublica)} ÷ {newCara.renta + newCara.bonificacion} = <span className="text-purple-400 font-medium">{formatCurrency((esUDC ? newCara.tarifaPublica : newCara.renta * newCara.tarifaPublica) / (newCara.renta + newCara.bonificacion))}</span>
                       </span>
                     </div>
                   </div>
@@ -4083,7 +4095,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                                 <tbody>
                                   {items.map((cara) => {
                                     const totalCaras = cara.renta + cara.bonificacion;
-                                    const precioTotal = cara.precioTotal || (cara.tarifaPublica * cara.renta);
+                                    const precioTotal = cara.precioTotal || (esUDC ? cara.tarifaPublica : cara.tarifaPublica * cara.renta);
                                     const descuento = totalCaras > 0 ? ((cara.bonificacion / totalCaras) * 100) : 0;
 
                                     return (
