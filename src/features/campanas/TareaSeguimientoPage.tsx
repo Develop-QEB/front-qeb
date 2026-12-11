@@ -4919,6 +4919,7 @@ function TaskDetailModal({
   tipoPeriodo = 'catorcena',
   campana = null,
   tareasCampana = [],
+  isLoadingInventory = false,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -4957,6 +4958,9 @@ function TaskDetailModal({
   // Tareas de la campaña (compartidas desde el padre para poder calcular
   // impresiones recibidas — buscando la Recepción Faltantes hija por titulo).
   tareasCampana?: TareaCampana[];
+  // true mientras el padre sigue cargando inventario-arte: el tab Atender
+  // muestra "cargando" en vez de 0 artes y bloquea Finalizar Revisión.
+  isLoadingInventory?: boolean;
 }) {
   const isDark = useThemeStore((s) => s.theme) === 'dark';
 
@@ -6222,6 +6226,19 @@ function TaskDetailModal({
   };
 
   const handleFinalizar = async () => {
+    // Bug Asana #1212503441546170 (Jos 2026-12-10): si el modal se abre antes
+    // de que termine de cargar inventario-arte (p.ej. deep link desde
+    // Notificaciones), el tab Atender se pinta con 0 artes, validarDecisiones()
+    // pasa en vacío y la Revisión se marcaba 'Atendido' SIN aprobar nada: los
+    // artes quedaban anclados en "Sin revisar" con la tarea ya completada.
+    if (Object.keys(groupedInventory).length === 0) {
+      setValidationErrors([
+        isLoadingInventory
+          ? 'Los artes de esta tarea aún se están cargando. Espera un momento y vuelve a intentar.'
+          : 'No se encontraron artes asociados a esta tarea. Cierra y vuelve a abrir la tarea; si persiste, avisa a soporte.',
+      ]);
+      return;
+    }
     if (!validarDecisiones()) return;
     setIsFinalizando(true);
 
@@ -6323,6 +6340,14 @@ function TaskDetailModal({
       onClose();
     } catch (error) {
       console.error('Error al finalizar:', error);
+      // Antes el error solo iba a consola y el modal se quedaba mudo. Ahora se
+      // muestra en el panel de validación (p.ej. el 409 del back si intenta
+      // cerrarse una Revisión sin decisiones).
+      setValidationErrors([
+        error instanceof Error && error.message
+          ? error.message
+          : 'No se pudo finalizar la revisión. Intenta de nuevo.',
+      ]);
     } finally {
       setIsFinalizando(false);
     }
@@ -12589,6 +12614,27 @@ function TaskDetailModal({
                 <div className="lg:col-span-2 space-y-4">
                   {/* Cards */}
                   <div className="space-y-4 max-h-[400px] overflow-auto">
+                    {/* Sin artes cargados: estado explícito en vez de una lista
+                        vacía con el botón Finalizar habilitado (bug Asana
+                        #1212503441546170: la Revisión se cerraba sin aprobar). */}
+                    {Object.keys(groupedInventory).length === 0 && (
+                      <div className={`rounded-lg border p-6 text-center ${isLoadingInventory ? 'bg-zinc-900/50 border-border' : 'bg-amber-900/20 border-amber-500/30'}`}>
+                        {isLoadingInventory ? (
+                          <>
+                            <Loader2 className="h-6 w-6 animate-spin text-purple-400 mx-auto mb-2" />
+                            <p className="text-sm text-zinc-300">Cargando los artes de la tarea...</p>
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="h-6 w-6 text-amber-400 mx-auto mb-2" />
+                            <p className="text-sm font-medium text-amber-300">No se encontraron artes asociados a esta tarea</p>
+                            <p className="text-xs text-zinc-400 mt-1">
+                              No se puede finalizar la revisión sin artes. Cierra y vuelve a abrir la tarea; si persiste, avisa a soporte.
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    )}
                     {Object.entries(groupedInventory).map(([groupKey, items]) => (
                       <div key={groupKey} className="bg-zinc-900/50 rounded-lg border border-border overflow-hidden">
                         {/* Header del grupo */}
@@ -13013,7 +13059,7 @@ function TaskDetailModal({
                       </div>
                       <button
                         onClick={handleFinalizar}
-                        disabled={isFinalizando || isUpdating}
+                        disabled={isFinalizando || isUpdating || Object.keys(groupedInventory).length === 0}
                         className="w-full sm:w-auto px-6 py-2.5 text-sm font-medium bg-purple-600 hover:bg-purple-700 disabled:bg-purple-600/50 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center justify-center gap-2"
                       >
                         {isFinalizando ? (
@@ -23166,6 +23212,7 @@ Por favor registra la cantidad de impresiones recibidas.`,
           }
         }}
         isUpdating={updateArteStatusMutation.isPending || assignArteMutation.isPending}
+        isLoadingInventory={isLoadingInventarioArte}
         campanaId={campanaId}
         canResolveProduccionTasks={permissions.canResolveProduccionTasks}
         canResolveRevisionArtesTasks={permissions.canResolveRevisionArtesTasks}
