@@ -232,6 +232,11 @@ interface OrdenesMontajeModalProps {
   // Gestor donde se picó el botón.
   campaniaId?: number;
   initialTab?: TabType;
+  // Jos 2026-12-04 (#1212503441546088): periodo con el que arranca el filtro
+  // al abrir desde el Gestor de Artes — catorcenas ("<numero>-<año>") de lo
+  // aprobado o de lo seleccionado; si ninguna tiene catorcena (p.ej. periodo
+  // mensual), rango de fechas de inicio/fin de esos circuitos.
+  initialPeriodo?: { catorcenas: string[]; fechaInicio?: string; fechaFin?: string };
 }
 
 // Limpia el nombre de un arte quitando el prefijo de Digital Ocean Spaces
@@ -517,7 +522,7 @@ function formatDate(dateStr: string | null): string {
   return date.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campaniaId, initialTab }: OrdenesMontajeModalProps) {
+export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campaniaId, initialTab, initialPeriodo }: OrdenesMontajeModalProps) {
   useModalTracker('Órdenes de Montaje', isOpen);
   const isDark = useThemeStore((s) => s.theme) === 'dark';
   const [activeTab, setActiveTab] = useState<TabType>(initialTab ?? 'cat');
@@ -731,6 +736,26 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campani
       }
     }
   }, [isOpen, catorcenasData, campaniaId]);
+
+  // Jos 2026-12-04 (#1212503441546088): al abrir desde el Gestor de Artes, el
+  // filtro de periodos arranca con las catorcenas de lo que está en el tab
+  // Aprobado (o de lo seleccionado). Antes abría sin periodo y, si lo aprobado
+  // caía fuera de la catorcena vigente, no se veía nada hasta ajustar el
+  // filtro a mano. El objeto llega nuevo en cada clic del botón, por eso el
+  // efecto se re-aplica en cada apertura.
+  useEffect(() => {
+    if (!isOpen || !initialPeriodo) return;
+    if (initialPeriodo.catorcenas.length > 0) {
+      setSelectedCatorcenas(initialPeriodo.catorcenas);
+      setFechaInicio('');
+      setFechaFin('');
+    } else if (initialPeriodo.fechaInicio || initialPeriodo.fechaFin) {
+      setSelectedCatorcenas([]);
+      setFechaInicio(initialPeriodo.fechaInicio || '');
+      setFechaFin(initialPeriodo.fechaFin || '');
+    }
+    setCurrentPage(1);
+  }, [isOpen, initialPeriodo]);
 
   // Calculate API range from selected catorcenas
   const apiCatorcenaRange = useMemo(() => {

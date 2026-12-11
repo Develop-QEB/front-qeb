@@ -15862,6 +15862,11 @@ export function TareaSeguimientoPage() {
   // (tradicional → 'invian', digital → 'invian-digital').
   const [ordenesMontajeOpen, setOrdenesMontajeOpen] = useState(false);
   const [ordenesMontajeInitialTab, setOrdenesMontajeInitialTab] = useState<'invian' | 'invian-digital'>('invian');
+  // Jos 2026-12-04 (#1212503441546088): periodo con el que abre la Orden de
+  // Montaje — catorcenas de lo seleccionado o de todo el tab Aprobado.
+  const [ordenesMontajeInitialPeriodo, setOrdenesMontajeInitialPeriodo] = useState<
+    { catorcenas: string[]; fechaInicio?: string; fechaFin?: string } | undefined
+  >(undefined);
   const [parentAddedArtes, setParentAddedArtes] = useState<ArteExistente[]>([]);
   const [isTaskDetailModalOpen, setIsTaskDetailModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<TaskRow | null>(null);
@@ -19817,6 +19822,30 @@ export function TareaSeguimientoPage() {
                       const todosDigital = seleccionados.length > 0
                         && seleccionados.every(it => it.tradicional_digital === 'Digital');
                       setOrdenesMontajeInitialTab(todosDigital ? 'invian-digital' : 'invian');
+                      // Jos 2026-12-04 (#1212503441546088): el filtro de periodos
+                      // de la Orden de Montaje debe arrancar con las catorcenas de
+                      // lo seleccionado o, sin selección, de todo lo que está en
+                      // el tab Aprobado del formato activo. Si ningún circuito
+                      // tiene catorcena (p.ej. periodo mensual), se manda el
+                      // rango de fechas de inicio/fin.
+                      const formatoActual = activeFormat === 'tradicional' ? 'Tradicional' : 'Digital';
+                      const baseOrden = seleccionados.length > 0
+                        ? seleccionados
+                        : filteredAtenderData.filter(it => it.estado_arte === 'aprobado' && it.tradicional_digital === formatoActual);
+                      const catorcenasOrden = Array.from(new Set(
+                        baseOrden
+                          .filter(it => it.catorcena > 0 && it.anio > 0)
+                          .map(it => `${it.catorcena}-${it.anio}`)
+                      ));
+                      let fechaInicioOrden: string | undefined;
+                      let fechaFinOrden: string | undefined;
+                      if (catorcenasOrden.length === 0) {
+                        const inicios = baseOrden.map(it => it.inicio_periodo).filter(Boolean).sort();
+                        const fines = baseOrden.map(it => it.fin_periodo).filter(Boolean).sort();
+                        fechaInicioOrden = inicios[0] || undefined;
+                        fechaFinOrden = fines[fines.length - 1] || undefined;
+                      }
+                      setOrdenesMontajeInitialPeriodo({ catorcenas: catorcenasOrden, fechaInicio: fechaInicioOrden, fechaFin: fechaFinOrden });
                       setOrdenesMontajeOpen(true);
                     }}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors bg-indigo-900/50 hover:bg-indigo-900/70 border-indigo-500/30`}
@@ -23354,6 +23383,7 @@ Por favor registra la cantidad de impresiones recibidas.`,
         onClose={() => setOrdenesMontajeOpen(false)}
         campaniaId={campanaId}
         initialTab={ordenesMontajeInitialTab}
+        initialPeriodo={ordenesMontajeInitialPeriodo}
       />
 
     </div>
