@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSocketPruebasColor } from '../../hooks/useSocket';
-import { AlertCircle, Check, CheckCircle2, ChevronDown, Loader2, Paintbrush, Search, Send, Trash2, X, Upload, FileImage, ClipboardList, Plus, Users, XCircle, Flag, ChevronRight, ExternalLink, Printer, Download } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2, Paintbrush, Search, Send, Trash2, X, Upload, FileImage, ClipboardList, Plus, Users, XCircle, Flag, ChevronRight, ExternalLink, Printer, Download } from 'lucide-react';
 import { useThemeStore } from '../../store/themeStore';
 import { useAuthStore } from '../../store/authStore';
 import {
@@ -849,6 +849,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                   />
                   <CircuitosSeleccionadosAgrupados
                     caras={circuitosSeleccionados}
+                    catorcenas={catorcenas}
                     onRemoveOne={(id) => setScIds(prev => prev.filter(x => x !== id))}
                     onRemoveGroup={(ids) => {
                       const toRemove = new Set(ids);
@@ -1134,6 +1135,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                     />
                     <CircuitosSeleccionadosAgrupados
                       caras={circuitosSeleccionados}
+                      catorcenas={catorcenas}
                       onRemoveOne={(id) => setScIds(prev => prev.filter(x => x !== id))}
                       onRemoveGroup={(ids) => {
                         const toRemove = new Set(ids);
@@ -5946,11 +5948,14 @@ function CircuitosSeleccionadosAgrupados({
   onRemoveOne,
   onRemoveGroup,
   isDark,
+  catorcenas = [],
 }: {
   caras: SolicitudCara[];
   onRemoveOne: (scId: number) => void;
   onRemoveGroup: (scIds: number[]) => void;
   isDark: boolean;
+  // Catálogo de catorcenas para etiquetar "Cat N / año" (Jos 2026-12-03).
+  catorcenas?: Catorcena[];
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const grupos = useMemo(() => {
@@ -5999,9 +6004,12 @@ function CircuitosSeleccionadosAgrupados({
         //  - N circuitos, K catorcenas (K<N): "N circ · K cat"
         //  - N circuitos, K=N catorcenas: "N catorcenas"
         const periodo = formatPeriodo(primero.inicio_periodo, primero.fin_periodo);
+        // Jos 2026-12-03: mostrar el nombre de la catorcena ("Cat 3 / 2027"),
+        // no solo las fechas de inicio y fin; las fechas quedan de respaldo.
+        const catLabel = etiquetaCatorcena(primero.inicio_periodo, primero.fin_periodo, catorcenas) || periodo;
         let resumen: string;
-        if (n === 1) resumen = periodo || '';
-        else if (kCat === 1) resumen = periodo ? `${n} circuitos · ${periodo}` : `${n} circuitos`;
+        if (n === 1) resumen = catLabel || '';
+        else if (kCat === 1) resumen = catLabel ? `${n} circuitos · ${catLabel}` : `${n} circuitos`;
         else if (kCat === n) resumen = `${n} catorcenas`;
         else resumen = `${n} circuitos · ${kCat} catorcenas`;
         return (
@@ -6050,11 +6058,12 @@ function CircuitosSeleccionadosAgrupados({
                 <div className="flex flex-col gap-0.5">
                   {g.caras.map(c => {
                     const periodoC = formatPeriodo(c.inicio_periodo, c.fin_periodo);
+                    const catC = etiquetaCatorcena(c.inicio_periodo, c.fin_periodo, catorcenas);
                     return (
                       <div key={c.id} className="flex items-center gap-1.5 text-[10px]">
                         <span className={`font-medium ${isDark ? 'text-fuchsia-300' : 'text-fuchsia-700'}`}>#{c.id}</span>
-                        <span className={isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'}>
-                          {periodoC || 'Sin catorcena'}
+                        <span className={isDark ? 'text-fuchsia-100' : 'text-fuchsia-800'} title={periodoC || undefined}>
+                          {catC || periodoC || 'Sin catorcena'}
                         </span>
                         <button
                           type="button"
@@ -6798,6 +6807,11 @@ function AtenderRevisionBatchModal({
   );
   const pruebasAprobadas = useMemo(() => pruebas.filter(p => p.estatus === 'arte_aprobado' || p.estatus === 'aprobada'), [pruebas]);
   const pruebasRechazadas = useMemo(() => pruebas.filter(p => p.estatus === 'rechazada'), [pruebas]);
+  // Jos 2026-12-03: en el tab "Todas" de una revisión con varias carpetas
+  // (artículos) NO se puede aprobar/rechazar en masa — el masivo solo aplica
+  // dentro de una misma carpeta. `pruebasPendientes` ya se calcula sobre los
+  // artes del tab activo, así que dentro de una carpeta queda acotado solo.
+  const masivoBloqueadoPorCarpetas = esMultiCarpeta && activeCarpetaId == null && carpetas.length > 1;
 
   // Jos 2026-11-27: confirmar en el sub-form ahora solo MARCA LOCALMENTE.
   // Nada se escribe en BD aqui — la escritura ocurre al Finalizar.
@@ -7114,8 +7128,19 @@ function AtenderRevisionBatchModal({
             );
           })()}
 
+          {/* Jos 2026-12-03: con varias carpetas, el masivo solo dentro de cada una. */}
+          {puedeRevisarEfectivo && masivoBloqueadoPorCarpetas && pruebasPendientes.filter(p => !marcasLocales.has(p.id)).length > 0 && (
+            <div className={`flex items-start gap-2 p-3 rounded-lg border text-xs ${isDark ? 'bg-amber-500/10 border-amber-500/40 text-amber-100' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>
+                Las acciones masivas no están disponibles en <span className="font-semibold">Todas</span> porque esta revisión tiene {carpetas.length} artículos.
+                Entra a una carpeta (artículo) para marcar todos sus artes de una vez, o marca cada arte individualmente.
+              </span>
+            </div>
+          )}
+
           {/* Botones masivos — también son marcas preliminares */}
-          {puedeRevisarEfectivo && pruebasPendientes.filter(p => !marcasLocales.has(p.id)).length > 0 && (
+          {puedeRevisarEfectivo && !masivoBloqueadoPorCarpetas && pruebasPendientes.filter(p => !marcasLocales.has(p.id)).length > 0 && (
             <div className={`flex items-center gap-2 flex-wrap p-3 rounded-lg border ${isDark ? 'bg-zinc-800/60 border-zinc-700' : 'bg-gray-50 border-gray-200'}`}>
               <span className={`text-xs font-medium ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Acciones masivas:</span>
               <button
