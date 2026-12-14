@@ -218,7 +218,7 @@ function OMDigitalGalleryModal({
   );
 }
 
-type TabType = 'cat' | 'ocupacion-digital' | 'udc' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
+type TabType = 'cat' | 'ocupacion-digital' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
 
 interface OrdenesMontajeModalProps {
   isOpen: boolean;
@@ -237,7 +237,6 @@ interface OrdenesMontajeModalProps {
   initialPeriodo?: { catorcenas: string[]; fechaInicio?: string; fechaFin?: string };
 }
 
-type TabType = 'cat' | 'ocupacion-digital' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
 
 // Limpia el nombre de un arte quitando el prefijo de Digital Ocean Spaces
 // (formato: "<timestamp>-<hash>-<nombreReal>.<ext>") y la extensión.
