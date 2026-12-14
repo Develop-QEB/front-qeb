@@ -386,6 +386,26 @@ export function useSocketNotificaciones(
       // Se marca stale y refetchea al abrir el panel (evita la tormenta de CPU).
       queryClient.invalidateQueries({ queryKey: ['notificaciones'], refetchType: 'none' });
 
+      // Chat de Autorización DG/DCM (Jos 2026-11-24, Asana #1220488881277680,
+      // Fase 2): mensaje nuevo dirigido a mí → refresca el indicador de
+      // "mensajes nuevos" de las tareas de autorización y muestra popup SIEMPRE
+      // (no pasa por las preferencias opt-in, igual que los avisos operativos).
+      // El popup solo lo pinta la instancia con popups (Header) para no duplicar.
+      if (payload?.categoria === 'autorizacion_chat') {
+        if (paraMi) {
+          queryClient.invalidateQueries({ queryKey: ['autorizacion-chat-unread'], refetchType: 'active' });
+          if (popups) {
+            useNotifToastStore.getState().push({
+              titulo: payload?.titulo || 'Nuevo mensaje en la autorización',
+              descripcion: payload?.descripcion,
+              tareaId: payload?.tarea_id,
+              tipo: payload?.tipo,
+            });
+          }
+        }
+        return;
+      }
+
       // Popup SOLO para eventos dirigidos a mí. Los eventos antiguos sin
       // `destinatarios` refrescan la lista pero no disparan popup (evita popups
       // masivos a todos los usuarios conectados).

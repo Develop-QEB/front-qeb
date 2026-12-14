@@ -25,6 +25,7 @@ import { UserAvatar } from '../../components/ui/user-avatar';
 import { useSocketNotificaciones } from '../../hooks/useSocket';
 import { CreateSolicitudModal } from '../solicitudes/CreateSolicitudModal';
 import { AutorizacionChatModal } from '../solicitudes/AutorizacionChatModal';
+import { autorizacionChatService } from '../../services/autorizacionChat.service';
 import { AssignInventarioModal } from '../propuestas/AssignInventarioModal';
 import { PropuestaAprobadaInfoModal } from '../../components/PropuestaAprobadaInfoModal';
 import { AssignInventarioCampanaModal } from '../campanas/AssignInventarioCampanaModal';
@@ -3771,6 +3772,19 @@ export function NotificacionesPage() {
   // popups: false — los popups los dispara solo la instancia del Header.
   useSocketNotificaciones(currentUserId);
 
+  // Fase 2 del chat de autorización (Jos 2026-11-24, Asana #1220488881277680):
+  // autorizaciones (idquote) con mensajes sin leer, para pintar el indicador
+  // "Mensajes nuevos" en las tareas de autorización del asesor y de los
+  // directores. Se invalida desde el socket (categoria 'autorizacion_chat') y
+  // al marcar leído dentro del chat.
+  const { data: chatUnreadData } = useQuery({
+    queryKey: ['autorizacion-chat-unread'],
+    queryFn: () => autorizacionChatService.getUnreadCount(),
+    enabled: !!currentUserId,
+    staleTime: 60 * 1000,
+  });
+  const chatUnreadPorIdquote: Record<string, number> = chatUnreadData?.porIdquote || {};
+
   // Estado de contenido (notificaciones vs tareas)
   const [contentType, setContentType] = useState<ContentType>('tareas');
 
@@ -4897,6 +4911,17 @@ export function NotificacionesPage() {
                               {tarea.titulo}
                             </span>
                             <span className={`text-[10px] ${isDark ? 'text-zinc-600' : 'text-gray-400'} font-mono`}>#{tarea.id}</span>
+                            {/* Fase 2 chat de autorización: indicador de mensajes sin leer
+                                en la tarea de autorización (asesor: 'Autorización DG - Chat';
+                                director: 'Autorización DG/DCM'). */}
+                            {!!tarea.id_propuesta && !!tarea.tipo?.includes('Autorización') && !!chatUnreadPorIdquote[String(tarea.id_propuesta)] && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border ${isDark ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}
+                                title="Hay mensajes nuevos en el chat de esta autorización"
+                              >
+                                <MessageSquare className="h-3 w-3" /> Mensajes nuevos
+                              </span>
+                            )}
                           </div>
 
                           {/* Fila 2: Descripción (si existe) */}
