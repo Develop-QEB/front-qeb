@@ -30,7 +30,7 @@ import { useEnvironmentStore, getEndpoints } from '../../store/environmentStore'
 import { useAuthStore } from '../../store/authStore';
 import { getPermissions, esAsesorComercial, esTrafico, esAdmin, esUsuarioBloqueoExtra } from '../../lib/permissions';
 import { filterAllowedArticulos } from '../../config/allowedDigitalArticles';
-import { parseArticuloUDC, esArticuloUDCBasura, buildUdcInventarioDisponible, udcPantallaNum, udcFichaDe, UDC_FORMATO } from '../../lib/udc';
+import { parseArticuloUDC, esArticuloUDCBasura, buildUdcInventarioDisponible, udcPantallaNum, udcFichaDe, UDC_FORMATO, articuloUDCPantallas } from '../../lib/udc';
 
 // Mini-preview (cuadrito cyan con el aspect-ratio real) para las filas UDC.
 // Solo se pinta si el código corresponde a una pantalla UDC (udcFichaDe la halla).
@@ -3418,6 +3418,8 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
 
         // Create RT cara after BF (so backend auth lookup finds BF pair)
         const createdCara = await propuestasService.createCara(propuesta.id, udcTarifaBd(caraData));
+        // UDC: el back auto-reserva las pantallas del artículo al crear → refrescar reservas.
+        if (esUDC) queryClient.invalidateQueries({ queryKey: ['propuesta-reservas-modal', propuesta.id] });
         const newCaraItem: CaraItem = {
           ...newCara,
           id: createdCara.id,
@@ -9132,14 +9134,17 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                               const esIM = item.ItemCode.toUpperCase().startsWith('IM');
                               const esESP = isEspecialArticle(item.ItemCode.toUpperCase());
                               const esSrvCF = isServicioCFArticle(item.ItemCode);
+                              // Igual que en solicitudes: si el artículo mapea pantallas, las
+                              // caras = # de pantallas (el back las auto-reserva al crear).
+                              const nPantUdc = articuloUDCPantallas(item.ItemCode)?.length || 0;
                               setNewCara({
                                 ...newCara,
                                 articulo: item.ItemCode,
                                 tarifa_publica: esCT ? 0 : tarifaUdc,
                                 costo: esCT ? 0 : tarifaPisoUdc,
-                                caras: esCT ? 0 : newCara.caras,
-                                caras_flujo: esCT ? 0 : newCara.caras_flujo,
-                                caras_contraflujo: esCT ? 0 : newCara.caras_contraflujo,
+                                caras: esCT ? 0 : (nPantUdc > 0 ? nPantUdc : newCara.caras),
+                                caras_flujo: esCT ? 0 : (nPantUdc > 0 ? nPantUdc : newCara.caras_flujo),
+                                caras_contraflujo: esCT ? 0 : (nPantUdc > 0 ? 0 : newCara.caras_contraflujo),
                                 bonificacion: (esIM || esIN || esESP || esSrvCF) ? 0 : newCara.bonificacion,
                                 estados: udc?.plazaLabel || 'Ciudad de México / AM',
                                 ciudad: udc?.ciudad || 'AICM',
