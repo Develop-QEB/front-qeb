@@ -197,6 +197,7 @@ const TIPOS_GESTOR_ARTES = new Set([
   'Programación para Tráfico', 'Programacion para Trafico',
   'Orden de Programación', 'Orden de Programacion',
   'Orden de Instalación', 'Orden de Instalacion',
+  'Seguimiento Prueba de color', 'Seguimiento prueba de color',
 ]);
 function isTareaGestorArtes(tipo?: string | null): boolean {
   if (!tipo) return false;
@@ -277,7 +278,7 @@ type QuickFilterKey =
 // Estatus "resueltos": no cuentan en la campanita ni en "Sin finalizar" / "No
 // leídas". Debe coincidir con ESTATUS_RESUELTOS del backend
 // (notificaciones.controller.ts) o el conteo de la lista se descuadra del badge.
-const ESTATUS_RESUELTOS = ['Atendido', 'Rechazado', 'Cancelado'];
+const ESTATUS_RESUELTOS = ['Atendido', 'Finalizada', 'Aprobada', 'Completado', 'Rechazado', 'Cancelado'];
 const esResuelta = (estatus?: string | null) => !!estatus && ESTATUS_RESUELTOS.includes(estatus);
 
 // Roles de dirección: su listado de tareas se muestra SIEMPRE extendido (los
@@ -928,7 +929,9 @@ function NestedSection({
           <groupOption.icon className={`h-4 w-4 ${isDark ? 'text-zinc-500' : 'text-gray-400'}`} />
         ) : null}
         <span className={`font-medium ${level === 0 ? (isDark ? 'text-white' : 'text-gray-900') : (isDark ? 'text-zinc-300' : 'text-gray-700')}`}>
-          {group.key}
+          {/* Jos 2026-12-08: "Corrección" solo dice "Corrección de qué?".
+              Mostrar "Corrección de artes" para dejar claro el tipo. */}
+          {group.key === 'Corrección' || group.key === 'Correccion' ? 'Corrección de artes' : group.key}
         </span>
         <span className={`px-2 py-0.5 rounded-full text-xs ${isDark ? 'bg-zinc-800 text-zinc-500' : 'bg-gray-100 text-gray-400'}`}>
           {group.tareas.length}
@@ -1555,7 +1558,9 @@ function NestedTableSection({
           <groupOption.icon className={`h-4 w-4 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`} />
         ) : null}
         <span className={`font-medium ${level === 0 ? (isDark ? 'text-white' : 'text-gray-900') : (isDark ? 'text-zinc-300' : 'text-gray-700')}`}>
-          {group.key}
+          {/* Jos 2026-12-08: "Corrección" solo dice "Corrección de qué?".
+              Mostrar "Corrección de artes" para dejar claro el tipo. */}
+          {group.key === 'Corrección' || group.key === 'Correccion' ? 'Corrección de artes' : group.key}
         </span>
         <span className={`px-2 py-0.5 rounded-full text-xs ${isDark ? 'bg-zinc-800 text-zinc-400' : 'bg-gray-100 text-gray-500'}`}>
           {group.tareas.length}
@@ -1607,16 +1612,37 @@ function isGestionArtesTarea(tipo?: string | null): boolean {
 
 // Las tareas "Revisión de artes" generadas desde el modulo de prueba de color
 // NO pertenecen al flujo de gestion de artes de campaña — se consumen desde el
-// modal de prueba de color (de propuesta o campaña). Las identificamos por el
-// prefijo del titulo que les asigna crearTareaRevisionArte en el back.
+// modal de prueba de color (de propuesta o campaña).
 // Feedback Jos 2026-10-06: abrir estas tareas enviaba al gestor de artes modo
 // campaña aunque la prueba se originó en propuesta, lo cual confundia porque
 // el arte no se mostraba y la "campaña" aún no estaba lista para ese flujo.
-function isPruebaColorRevisionTarea(tipo?: string | null, titulo?: string | null): boolean {
+// Jos 2026-12-08: regresion — las tareas batch de RA con titulo nuevo
+// "Revisión de N artes (M artículos) - Propuesta #X" ya no contenian "prueba
+// de color" y caian al Gestor de Artes. Ahora detectamos primero por
+// contenido.origen o pruebaColorIds, con fallback a titulo.
+function isPruebaColorRevisionTarea(
+  tipo?: string | null,
+  titulo?: string | null,
+  contenido?: string | null,
+): boolean {
   if (tipo !== 'Revisión de artes') return false;
-  if (!titulo) return false;
-  const t = titulo.toLowerCase();
-  return t.includes('prueba de color');
+  // 1) Señal canonica: contenido JSON del back marca el origen.
+  if (contenido) {
+    try {
+      const c = JSON.parse(contenido);
+      if (c?.origen === 'prueba_color_revision') return true;
+      if (Array.isArray(c?.pruebaColorIds) && c.pruebaColorIds.length > 0) return true;
+      if (Number.isFinite(Number(c?.pruebaColorId))) return true;
+    } catch { /* ignore */ }
+  }
+  // 2) Fallback por titulo: las tareas de PC/RA siempre contienen
+  // "- Propuesta #" o "prueba de color"; las del Gestor no.
+  if (titulo) {
+    const t = titulo.toLowerCase();
+    if (t.includes('prueba de color')) return true;
+    if (t.includes('- propuesta #')) return true;
+  }
+  return false;
 }
 
 // Tarea de Seguimiento de prueba de color — misma logica: se consume desde
@@ -1631,6 +1657,52 @@ function isPruebaColorSeguimientoTarea(tipo?: string | null): boolean {
 // expandido para que el analista vea la prueba rechazada y re-suba v2.
 function isPruebaColorNotificacionTarea(tipo?: string | null): boolean {
   return tipo === 'Prueba de Color';
+}
+
+// Jos 2026-12-08: tarea de Corrección generada cuando Diseño rechaza una
+// Revisión de artes en PC/RA. El tipo es 'Corrección' (mismo tipo que usa
+// el gestor de artes), por lo que sin este check caía al gate de Gestión
+// de Artes: el boton decia "Ver Gestión de Artes" y la navegación mandaba
+// al modal de Asignar Inventario de la propuesta. Mismas señales que
+// Revisión: origen en contenido, pruebaColorId/Ids, o "- propuesta #" en
+// el titulo como fallback.
+function isPruebaColorCorreccionTarea(
+  tipo?: string | null,
+  titulo?: string | null,
+  contenido?: string | null,
+): boolean {
+  if (tipo !== 'Corrección' && tipo !== 'Correccion') return false;
+  if (contenido) {
+    try {
+      const c = JSON.parse(contenido);
+      if (c?.origen === 'prueba_color_rechazo') return true;
+      if (c?.origen === 'prueba_color_revision') return true;
+      if (Array.isArray(c?.pruebaColorIds) && c.pruebaColorIds.length > 0) return true;
+      if (Number.isFinite(Number(c?.pruebaColorId))) return true;
+    } catch { /* ignore */ }
+  }
+  if (titulo) {
+    const t = titulo.toLowerCase();
+    if (t.includes('prueba de color')) return true;
+    if (t.includes('- propuesta #')) return true;
+  }
+  return false;
+}
+// Tarea Impresión/Recepción originada desde el drawer de Pruebas de Color:
+// detectar por tipo + presencia de pruebaColorId (singular legacy) o
+// pruebaColorIds (array batch RA) en contenido JSON. Jos 2026-11-27:
+// el flujo batch de Revisión Anticipada crea tareas con pruebaColorIds
+// plural; sin esta rama caían al Gestor de Artes por error.
+// Permite deep-linkear al submodal de la prueba en vez de al Gestor de Artes.
+function isPruebaColorImpresionORecepcionTarea(tipo?: string | null, contenido?: string | null): boolean {
+  if (tipo !== 'Impresión' && tipo !== 'Recepción') return false;
+  if (!contenido) return false;
+  try {
+    const c = JSON.parse(contenido);
+    if (Number.isFinite(Number(c?.pruebaColorId))) return true;
+    if (Array.isArray(c?.pruebaColorIds) && c.pruebaColorIds.some((x: unknown) => Number.isFinite(Number(x)))) return true;
+    return false;
+  } catch { return false; }
 }
 // Parsea el contenido JSON de una tarea tipo 'Prueba de Color' para
 // extraer scId / propuestaId / requiereNuevaVersion.
@@ -1692,7 +1764,7 @@ function hasNavigationRoute(tarea: Notificacion): boolean {
   // (abre modal, no gestor). Chequear antes del gate generico de Gestion de Artes
   // porque isGestionArtesTarea('Revisión de artes') es true y bloquearia el
   // caso propuesta-sin-campania.
-  if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo) || isPruebaColorSeguimientoTarea(tarea.tipo)) && (tarea.id_propuesta || tarea.campania_id)) {
+  if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo, tarea.contenido) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorCorreccionTarea(tarea.tipo, tarea.titulo, tarea.contenido)) && (tarea.id_propuesta || tarea.campania_id)) {
     return true;
   }
   // Notificacion de cambio de estatus de prueba de color (incluye rechazo).
@@ -1715,7 +1787,7 @@ function hasNavigationRoute(tarea: Notificacion): boolean {
 }
 
 // Función para obtener la etiqueta del botón
-function getNavigationLabel(tipo: string, tipoTarea?: string, campaniaId?: number | null, propuestaId?: string | null, idSolicitud?: string | null, titulo?: string): string {
+function getNavigationLabel(tipo: string, tipoTarea?: string, campaniaId?: number | null, propuestaId?: string | null, idSolicitud?: string | null, titulo?: string, contenido?: string | null): string {
   if (tipoTarea === 'Mención en Ticket') {
     return 'Ver Ticket';
   }
@@ -1724,8 +1796,15 @@ function getNavigationLabel(tipo: string, tipoTarea?: string, campaniaId?: numbe
   if (isArtesNotification(titulo)) {
     return 'Ver Gestión de Artes';
   }
-  // Prueba de color (Revisión o Seguimiento o Notificacion de estatus) → abrir modal.
-  if (isPruebaColorRevisionTarea(tipoTarea, titulo) || isPruebaColorSeguimientoTarea(tipoTarea) || isPruebaColorNotificacionTarea(tipoTarea)) {
+  // Prueba de color (Revisión o Seguimiento o Notificacion de estatus o
+  // Corrección originada por rechazo en PC/RA) → abrir modal.
+  if (isPruebaColorRevisionTarea(tipoTarea, titulo, contenido) || isPruebaColorSeguimientoTarea(tipoTarea) || isPruebaColorNotificacionTarea(tipoTarea) || isPruebaColorCorreccionTarea(tipoTarea, titulo, contenido)) {
+    return 'Ver Prueba de Color';
+  }
+  // Impresión/Recepción originadas desde Prueba de Color (contienen pruebaColorId):
+  // abrir el submodal de la prueba, no el gestor de artes. Debe ir antes de
+  // isGestionArtesTarea porque Impresión/Recepción también match ahí.
+  if (isPruebaColorImpresionORecepcionTarea(tipoTarea, contenido)) {
     return 'Ver Prueba de Color';
   }
   // Tareas de Gestión de Artes → Ver Gestión de Artes
@@ -1838,7 +1917,7 @@ function getDirectNavigationPath(tipo: string, id: number, titulo: string, tipoT
   // Si la prueba todavia vive en propuesta (propuestaId > 0), ir a /propuestas
   // y abrir modal con pruebaId. Si ya avanzo a campaña, ir a /campanas/:id con
   // query param que detona el modal. Feedback Jos 2026-10-06.
-  if (isPruebaColorRevisionTarea(tipoTarea, titulo) || isPruebaColorSeguimientoTarea(tipoTarea)) {
+  if (isPruebaColorRevisionTarea(tipoTarea, titulo, contenido) || isPruebaColorSeguimientoTarea(tipoTarea) || isPruebaColorCorreccionTarea(tipoTarea, titulo, contenido)) {
     if (propuestaId) {
       return `/propuestas?viewId=${propuestaId}&pruebaColorTareaId=${tareaId || id}`;
     }
@@ -1856,6 +1935,19 @@ function getDirectNavigationPath(tipo: string, id: number, titulo: string, tipoT
     if (propuestaId && parsed.scId && parsed.requiereNuevaVersion) {
       return `/propuestas?viewId=${propuestaId}&pruebaColorNuevaScId=${parsed.scId}`;
     }
+    if (propuestaId) {
+      return `/propuestas?viewId=${propuestaId}&pruebaColorTareaId=${tareaId || id}`;
+    }
+    if (campaniaId) {
+      return `/campanas/${campaniaId}?pruebaColorTareaId=${tareaId || id}`;
+    }
+  }
+
+  // Impresión / Recepción de Prueba de Color → modal PC con deep-link al submodal
+  // de la tarea. Debe ir ANTES de isGestionArtesTarea porque 'Impresión'/'Recepción'
+  // también son tipos de Gestión de Artes: sin este guard la tarea se navega al
+  // Gestor y no al modal de PC. Feedback Jos 2026-11-13.
+  if (isPruebaColorImpresionORecepcionTarea(tipoTarea, contenido)) {
     if (propuestaId) {
       return `/propuestas?viewId=${propuestaId}&pruebaColorTareaId=${tareaId || id}`;
     }
@@ -2771,6 +2863,21 @@ function TaskDrawer({
       onNavigate(`/admin/tickets-historial?ticketId=${tarea.id_solicitud}`);
       return;
     }
+    // Pruebas de Color (Revisión / Seguimiento / Notificación / Impresión / Recepción):
+    // propuesta o campaña + id de la TAREA para que el modal haga deep-link al submodal
+    // específico. Sin este branch el handler caía sin llamar onNavigate, o pasaba el id
+    // de la propuesta como tareaId (feedback Akary 2026-11-13: "no me abrio el modal de la tarea").
+    if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo, tarea.contenido) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorNotificacionTarea(tarea.tipo) || isPruebaColorImpresionORecepcionTarea(tarea.tipo, tarea.contenido) || isPruebaColorCorreccionTarea(tarea.tipo, tarea.titulo, tarea.contenido))) {
+      const propId = tarea.id_propuesta ? parseInt(tarea.id_propuesta) : NaN;
+      if (!isNaN(propId)) {
+        onNavigate(getDirectNavigationPath('propuesta', propId, tarea.titulo || '', tarea.tipo || undefined, tarea.campania_id, propId, tarea.id, tarea.contenido));
+        return;
+      }
+      if (tarea.campania_id) {
+        onNavigate(getDirectNavigationPath('campana', tarea.campania_id, tarea.titulo || '', tarea.tipo || undefined, tarea.campania_id, null, tarea.id, tarea.contenido));
+        return;
+      }
+    }
     // Notif de comentario: el titulo dice donde fue dejado (solicitud / propuesta / campaña).
     // Sin esto el handler caia al ultimo branch (que solo entra si tipo es
     // Autorización/Rechazo) o al de referencia_tipo+referencia_id (que no existen),
@@ -2949,7 +3056,7 @@ function TaskDrawer({
               className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white text-sm font-medium hover:from-purple-500 hover:to-pink-500 transition-all hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-purple-500/20"
             >
               <ExternalLink className="h-4 w-4" />
-              {getNavigationLabel(tarea.referencia_tipo || '', tarea.tipo || undefined, tarea.campania_id, tarea.id_propuesta, tarea.id_solicitud, tarea.titulo || '')}
+              {getNavigationLabel(tarea.referencia_tipo || '', tarea.tipo || undefined, tarea.campania_id, tarea.id_propuesta, tarea.id_solicitud, tarea.titulo || '', tarea.contenido)}
             </button>
           )}
 
@@ -3204,7 +3311,7 @@ function TaskDrawer({
         {/* Prueba de color rechazada: mostrar motivo + boton para subir v2.
             Jos 2026-10-12: tarea tipo 'Prueba de Color' con contenido JSON
             que incluye requiereNuevaVersion=true. */}
-        {tarea.tipo === 'Prueba de Color' && tarea.contenido && (() => {
+        {(tarea.tipo === 'Prueba de Color' || tarea.tipo === 'Corrección') && tarea.contenido && (() => {
           try {
             const c = JSON.parse(tarea.contenido) as {
               pruebaColorId?: number;
@@ -3253,14 +3360,10 @@ function TaskDrawer({
                   <div className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
                     {c.version ? `v${c.version} ` : ''}{c.scId ? `· Circuito #${c.scId} ` : ''}{c.propuestaId ? `· Propuesta #${c.propuestaId}` : ''}
                   </div>
-                  {c.propuestaId && c.scId && onNavigate && (
-                    <button
-                      onClick={() => onNavigate(`/propuestas?viewId=${c.propuestaId}&pruebaColorNuevaScId=${c.scId}`)}
-                      className={`mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
-                    >
-                      <Upload className="h-3.5 w-3.5" /> Subir nueva versión
-                    </button>
-                  )}
+                  {/* Jos 2026-12-08: boton "Subir nueva versión" removido —
+                      el boton rosa de arriba "Ver Prueba de Color" ya abre
+                      el modal con la tarea de Corrección, donde el usuario
+                      sube la nueva versión. Mantener los dos confundia. */}
                 </div>
               </div>
             );
@@ -4844,6 +4947,18 @@ export function NotificacionesPage() {
                                 if (tarea.tipo === 'Mención en Ticket' && tarea.id_solicitud) {
                                   navigate(`/admin/tickets-historial?ticketId=${tarea.id_solicitud}`);
                                   return;
+                                }
+                                // Pruebas de Color: deep-link al submodal de la tarea específica.
+                                if ((isPruebaColorRevisionTarea(tarea.tipo, tarea.titulo, tarea.contenido) || isPruebaColorSeguimientoTarea(tarea.tipo) || isPruebaColorNotificacionTarea(tarea.tipo) || isPruebaColorImpresionORecepcionTarea(tarea.tipo, tarea.contenido) || isPruebaColorCorreccionTarea(tarea.tipo, tarea.titulo, tarea.contenido))) {
+                                  const propId = tarea.id_propuesta ? parseInt(tarea.id_propuesta) : NaN;
+                                  if (!isNaN(propId)) {
+                                    navigate(getDirectNavigationPath('propuesta', propId, tarea.titulo || '', tarea.tipo || undefined, tarea.campania_id, propId, tarea.id, tarea.contenido));
+                                    return;
+                                  }
+                                  if (tarea.campania_id) {
+                                    navigate(getDirectNavigationPath('campana', tarea.campania_id, tarea.titulo || '', tarea.tipo || undefined, tarea.campania_id, null, tarea.id, tarea.contenido));
+                                    return;
+                                  }
                                 }
                                 // Notif de comentario: navegar segun el titulo (solicitud / propuesta / campana).
                                 const commentEntity = getCommentEntity(tarea.titulo || '');

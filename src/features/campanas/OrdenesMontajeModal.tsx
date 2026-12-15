@@ -218,13 +218,25 @@ function OMDigitalGalleryModal({
   );
 }
 
+type TabType = 'cat' | 'ocupacion-digital' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
+
 interface OrdenesMontajeModalProps {
   isOpen: boolean;
   onClose: () => void;
   canExport?: boolean;
+  // Jos 2026-11-30: cuando se abre desde el Gestor de Artes de una campaña,
+  // se pasa el campaniaId para filtrar server-side y el tab inicial (tradicional
+  // vs digital) para arrancar en la pestaña que corresponde a la vista del
+  // Gestor donde se picó el botón.
+  campaniaId?: number;
+  initialTab?: TabType;
+  // Jos 2026-12-04 (#1212503441546088): periodo con el que arranca el filtro
+  // al abrir desde el Gestor de Artes — catorcenas ("<numero>-<año>") de lo
+  // aprobado o de lo seleccionado; si ninguna tiene catorcena (p.ej. periodo
+  // mensual), rango de fechas de inicio/fin de esos circuitos.
+  initialPeriodo?: { catorcenas: string[]; fechaInicio?: string; fechaFin?: string };
 }
 
-type TabType = 'cat' | 'ocupacion-digital' | 'digital' | 'invian' | 'invian-digital' | 'invian-unmas';
 
 // Limpia el nombre de un arte quitando el prefijo de Digital Ocean Spaces
 // (formato: "<timestamp>-<hash>-<nombreReal>.<ext>") y la extensión.
@@ -499,10 +511,10 @@ function formatDate(dateStr: string | null): string {
   return date.toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: OrdenesMontajeModalProps) {
+export function OrdenesMontajeModal({ isOpen, onClose, canExport = true, campaniaId, initialTab, initialPeriodo }: OrdenesMontajeModalProps) {
   useModalTracker('Órdenes de Montaje', isOpen);
   const isDark = useThemeStore((s) => s.theme) === 'dark';
-  const [activeTab, setActiveTab] = useState<TabType>('cat');
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab ?? 'cat');
   const contentRef = useRef<HTMLDivElement>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 100;
@@ -531,7 +543,10 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
   // Ocupación: 'vendido' (default = lo que ya está en campañas), 'disponible'
   // (inventario libre/reservado) o 'todo' (ambos). Los filtros de APS/POST/BD SAP
   // solo tienen sentido con 'vendido' (viven en las reservas ya vendidas).
-  const [ocupacionFilter, setOcupacionFilter] = useState<'vendido' | 'disponible' | 'todo'>('vendido');
+  // Jos 2026-11-30: cuando se abre desde el Gestor de Artes (campaniaId) el
+  // default es 'todo' — queremos ver TODAS las reservas de esa campaña sin
+  // depender de si ya están "Vendido" (ej. campaña futura en catorcena 1/2027).
+  const [ocupacionFilter, setOcupacionFilter] = useState<'vendido' | 'disponible' | 'todo'>(campaniaId ? 'todo' : 'vendido');
   const ocupacionSoloVendido = ocupacionFilter === 'vendido';
   // Cambiar de ocupación resetea los filtros que dependen de la venta para que no
   // dejen la tabla vacía al pasar a disponible/todo.
@@ -687,7 +702,11 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
   // se parsea como medianoche UTC, que en México (UTC-6) cae en el día anterior y rompía el
   // match en los bordes de la catorcena. El slice a 10 chars sirve para fechas puras e ISO.
   useEffect(() => {
-    if (isOpen && catorcenasData?.data && selectedCatorcenas.length === 0) {
+    // Jos 2026-11-30: cuando el modal se abre desde el Gestor de Artes con
+    // un campaniaId, NO forzamos la catorcena actual — queremos ver TODO lo
+    // de esa campaña aunque caiga fuera de la catorcena vigente. En modo
+    // global (sin campaniaId) sí auto-seleccionamos la catorcena actual.
+    if (isOpen && catorcenasData?.data && selectedCatorcenas.length === 0 && !campaniaId) {
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const dayOf = (s: string) => String(s).slice(0, 10);
@@ -705,7 +724,27 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
         setSelectedCatorcenas([`${catActual.numero_catorcena}-${catActual.a_o}`]);
       }
     }
-  }, [isOpen, catorcenasData]);
+  }, [isOpen, catorcenasData, campaniaId]);
+
+  // Jos 2026-12-04 (#1212503441546088): al abrir desde el Gestor de Artes, el
+  // filtro de periodos arranca con las catorcenas de lo que está en el tab
+  // Aprobado (o de lo seleccionado). Antes abría sin periodo y, si lo aprobado
+  // caía fuera de la catorcena vigente, no se veía nada hasta ajustar el
+  // filtro a mano. El objeto llega nuevo en cada clic del botón, por eso el
+  // efecto se re-aplica en cada apertura.
+  useEffect(() => {
+    if (!isOpen || !initialPeriodo) return;
+    if (initialPeriodo.catorcenas.length > 0) {
+      setSelectedCatorcenas(initialPeriodo.catorcenas);
+      setFechaInicio('');
+      setFechaFin('');
+    } else if (initialPeriodo.fechaInicio || initialPeriodo.fechaFin) {
+      setSelectedCatorcenas([]);
+      setFechaInicio(initialPeriodo.fechaInicio || '');
+      setFechaFin(initialPeriodo.fechaFin || '');
+    }
+    setCurrentPage(1);
+  }, [isOpen, initialPeriodo]);
 
   // Calculate API range from selected catorcenas
   const apiCatorcenaRange = useMemo(() => {
@@ -722,11 +761,12 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
 
   // Query for CAT data
   const { data: catData, isLoading: isLoadingCAT } = useQuery({
-    queryKey: ['ordenes-montaje-cat', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter],
+    queryKey: ['ordenes-montaje-cat', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter, campaniaId],
     queryFn: () => campanasService.getOrdenMontajeCAT({
       status: status || undefined,
       ...apiCatorcenaRange,
       ocupacion: ocupacionFilter,
+      campania_id: campaniaId,
     }),
     enabled: isOpen && (activeTab === 'cat' || activeTab === 'digital' || activeTab === 'ocupacion-digital'),
   });
@@ -736,11 +776,12 @@ export function OrdenesMontajeModal({ isOpen, onClose, canExport = true }: Orden
 
   // Query for INVIAN data
   const { data: invianData, isLoading: isLoadingINVIAN } = useQuery({
-    queryKey: ['ordenes-montaje-invian', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter],
+    queryKey: ['ordenes-montaje-invian', status, apiCatorcenaRange, selectedCatorcenas, ocupacionFilter, campaniaId],
     queryFn: () => campanasService.getOrdenMontajeINVIAN({
       status: status || undefined,
       ...apiCatorcenaRange,
       ocupacion: ocupacionFilter,
+      campania_id: campaniaId,
     }),
     enabled: isOpen && (activeTab === 'invian' || activeTab === 'invian-digital' || activeTab === 'invian-unmas'),
   });

@@ -91,7 +91,10 @@ import { useThemeStore } from '../../store/themeStore';
 import { getPermissions } from '../../lib/permissions';
 import { useSocketCampana, useSocketEquipos } from '../../hooks/useSocket';
 import { LinkPreview } from '../../components/ui/LinkPreview';
-import { exportVersionarioArtesMulti } from '../../utils/exportVersionarioArtes';
+import { exportVersionarioArtesMulti, buildVersionarioArtesPreview } from '../../utils/exportVersionarioArtes';
+import type { VersionarioArtesPreview, VersionarioArtesMultiArgs } from '../../utils/exportVersionarioArtes';
+import { VersionarioArtesPreviewModal } from './VersionarioArtesPreviewModal';
+import { OrdenesMontajeModal } from './OrdenesMontajeModal';
 import * as XLSX from 'xlsx';
 import { CargaCsvModal } from './CargaCsvModal';
 
@@ -184,7 +187,21 @@ const getImageUrl = (url: string | undefined | null): string | null => {
       // includes('/uploads') reescribía URLs externas tipo /wp-content/uploads/...
       // y las rompía mandándolas al backend local.
       if (path.startsWith('/uploads')) {
-        return `${STATIC_URL}${path}`;
+        // Akary 2026-11-17: si la URL absoluta ya apunta a OTRO host (ej. foto
+        // guardada apuntando a back prod y abierta desde dev), reescribirla al
+        // STATIC_URL local rompe (devuelve 404 y ArteImg pinta placeholder
+        // "sin imagen"). Solo reescribir cuando el origen coincide o el host
+        // es local (localhost/127.0.0.1).
+        try {
+          const staticOrigin = new URL(STATIC_URL).origin;
+          const isLocalHost = /^localhost(:|$)|^127\.0\.0\.1(:|$)/.test(urlObj.host);
+          if (urlObj.origin === staticOrigin || isLocalHost) {
+            return `${STATIC_URL}${path}`;
+          }
+          return url;
+        } catch {
+          return `${STATIC_URL}${path}`;
+        }
       }
       // URL externa válida: pasa tal cual.
       return url;
@@ -356,6 +373,11 @@ interface InventoryRow {
   archivo_arte?: string;
   artes_multiples?: string; // Multiple arts separated by '||'
   arte_aprobado?: string; // Texto original de arte_aprobado
+  // JSON string del back con [{archivo, nota, spot, nombre_arte, estatus_operaciones, nombre_generico}].
+  // Solo poblado para items tradicionales en getInventarioConArte. Usado por el
+  // botón "Aprobar directo" para verificar que todos los artes tengan Estatus
+  // Operaciones = "En Uso" (Jos 2026-10-28).
+  artes_detalle?: string | null;
   imu?: number | string;
   // Para Testigo
   testigo_status?: 'pendiente' | 'validado' | 'rechazado';
@@ -988,6 +1010,81 @@ interface ArteTradicionalView {
   nombre_arte?: string | null;
 }
 
+// Valores canónicos para Estatus Operaciones. Jos pidió (2026-10-28) migrar el
+// textarea libre a un select de 3 opciones + "Otro…" para preservar edición libre
+// (ej. valores legacy ya guardados). El schema sigue siendo VarChar(500) así que
+// convive con cualquier string previo.
+const ESTATUS_OPERACIONES_OPCIONES = ['En Uso', 'Espera', 'En Bodega'] as const;
+type EstatusOperacionesCanonico = typeof ESTATUS_OPERACIONES_OPCIONES[number];
+const esEstatusCanonico = (v: string): v is EstatusOperacionesCanonico =>
+  (ESTATUS_OPERACIONES_OPCIONES as readonly string[]).includes(v);
+
+// Select controlado para Estatus Operaciones. Muestra 3 opciones predeterminadas +
+// "Otro…" que revela un input de texto libre. Si el value entrante NO es canónico
+// (valor legacy en DB o custom del usuario), entra automáticamente en modo "Otro…".
+function EstatusOpSelect({
+  value,
+  onChange,
+  selectClassName,
+  inputClassName,
+  placeholder = 'Seleccionar estatus...',
+  customPlaceholder = 'Estatus personalizado',
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  selectClassName?: string;
+  inputClassName?: string;
+  placeholder?: string;
+  customPlaceholder?: string;
+}) {
+  const trimmed = (value || '').trim();
+  const trimmedIsCanonico = esEstatusCanonico(trimmed);
+  const [customMode, setCustomMode] = useState<boolean>(trimmed !== '' && !trimmedIsCanonico);
+
+  useEffect(() => {
+    const t = (value || '').trim();
+    if (t !== '' && esEstatusCanonico(t)) setCustomMode(false);
+    else if (t !== '' && !esEstatusCanonico(t)) setCustomMode(true);
+    // t === '' preserva customMode (si el usuario eligió "Otro…" y luego borró, sigue en modo custom).
+  }, [value]);
+
+  const selectValue = customMode ? '__OTRO__' : (trimmedIsCanonico ? trimmed : '');
+
+  return (
+    <>
+      <select
+        value={selectValue}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v === '__OTRO__') {
+            setCustomMode(true);
+            if (trimmedIsCanonico) onChange('');
+          } else {
+            setCustomMode(false);
+            onChange(v);
+          }
+        }}
+        className={selectClassName}
+      >
+        <option value="">{placeholder}</option>
+        {ESTATUS_OPERACIONES_OPCIONES.map((op) => (
+          <option key={op} value={op}>{op}</option>
+        ))}
+        <option value="__OTRO__">Otro…</option>
+      </select>
+      {customMode && (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={customPlaceholder}
+          className={inputClassName}
+        />
+      )}
+    </>
+  );
+}
+
 // Editor reutilizable del campo "Estatus Operaciones" para los modales de galería.
 // Persiste vía PATCH /campanas/:id/artes/estatus-operaciones; el cambio se aplica
 // a TODAS las reservas que comparten el mismo archivo dentro de la campaña.
@@ -1054,13 +1151,14 @@ function EstatusOperacionesEditor({
           </span>
         )}
       </div>
-      <textarea
-        value={val}
-        onChange={(e) => { setVal(e.target.value); setJustSaved(false); }}
-        rows={2}
-        placeholder="Escribe el estatus de operaciones..."
-        className="w-full text-sm p-2 rounded border bg-zinc-800 border-zinc-700 text-zinc-200 placeholder-zinc-500 focus:border-purple-500 focus:outline-none resize-y"
-      />
+      <div className="flex flex-col gap-1.5">
+        <EstatusOpSelect
+          value={val}
+          onChange={(v) => { setVal(v); setJustSaved(false); }}
+          selectClassName="w-full text-sm p-2 rounded border bg-zinc-800 border-zinc-700 text-zinc-200 focus:border-purple-500 focus:outline-none"
+          inputClassName="w-full text-sm p-2 rounded border bg-zinc-800 border-zinc-700 text-zinc-200 placeholder-zinc-500 focus:border-purple-500 focus:outline-none"
+        />
+      </div>
       {error && <p className="mt-1 text-[10px] text-red-400">{error}</p>}
       {isDirty && (
         <div className="mt-1.5 flex items-center justify-end">
@@ -1538,6 +1636,10 @@ function UploadArtModal({
   const [digitalLink, setDigitalLink] = useState('');
   const [duplicateWarning, setDuplicateWarning] = useState<{ nombre: string; usos: number; url: string } | null>(null);
   const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false);
+
+  // Akary 2026-11-13: para invalidar la cache de artes-existentes tras
+  // persistir un arte subido en biblioteca_artes del back.
+  const queryClient = useQueryClient();
 
   // Local library: extends artesExistentes with uploaded files/URLs (addedArtes persists in parent)
   // Dedup por URL: si un arte subido localmente ya coincide con uno existente
@@ -2179,6 +2281,26 @@ function UploadArtModal({
     }
   };
 
+  // Akary 2026-11-13: persiste un arte subido en biblioteca_artes del back
+  // apenas se sube. Antes solo se guardaba al terminar el wizard, por eso un
+  // F5 lo perdia. Si falla, no interrumpimos el flujo: el arte sigue en
+  // addedArtes (state local) para que la UX no se rompa.
+  const persistArteEnBiblioteca = (
+    archivo: string,
+    tipo: 'tradicional' | 'digital',
+    nombreArte?: string | null,
+  ) => {
+    if (!campanaId || !archivo) return;
+    campanasService
+      .addToBibliotecaArtes(campanaId, { archivo, tipo, nombre_arte: nombreArte ?? null })
+      .then(() => {
+        queryClient.invalidateQueries({ queryKey: ['campana-artes-existentes', campanaId], exact: false });
+      })
+      .catch((err) => {
+        console.warn('[biblioteca-artes] persistencia fallo, el arte queda solo en addedArtes:', err);
+      });
+  };
+
   const addUploadedFile = async (selectedFile: File) => {
     const id = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -2192,6 +2314,7 @@ function UploadArtModal({
         url: uploadResult.url,
         usos: 0,
       }]);
+      persistArteEnBiblioteca(uploadResult.url, 'tradicional', selectedFile.name);
     } catch (err: any) {
       console.error('Error uploading file:', err);
       const backendError = err?.response?.data?.error
@@ -2214,6 +2337,7 @@ function UploadArtModal({
       url: trimmed,
       usos: 0,
     }]);
+    persistArteEnBiblioteca(trimmed, 'tradicional', trimmed.split('/').pop() || null);
   };
 
   // URL upload para flujo digital (imagen o video). Mismo patrón que addUrlImage
@@ -2229,6 +2353,7 @@ function UploadArtModal({
       url: trimmed,
       usos: 0,
     }]);
+    persistArteEnBiblioteca(trimmed, 'digital', trimmed.split('/').pop() || null);
   };
 
   // Helpers para el wizard digital
@@ -2261,6 +2386,7 @@ function UploadArtModal({
         url: uploadResult.url,
         usos: 0,
       }]);
+      persistArteEnBiblioteca(uploadResult.url, 'digital', selectedFile.name);
     } catch (err: any) {
       console.error('Error uploading digital file:', err);
       // Mostrar al usuario el mensaje real del backend (ej. "El archivo es demasiado
@@ -2616,6 +2742,36 @@ function UploadArtModal({
                                         : 'bg-zinc-700/80 text-zinc-200'
                                       }`}>{art.tiene_instalado ? 'Instalado' : art.estatus}</span>
                                     )}
+                                    {/* Jos 2026-10-12: badge ADICIONAL de prueba de color.
+                                        Juntamos los dos marcadores (version + aprobada) en una
+                                        sola esquina para no mezclarlos con los badges de flujo
+                                        normal (estatus_operaciones, arte_aprobado) que viven en
+                                        las esquinas opuestas. */}
+                                    {art.origen_prueba_color && (
+                                      <span
+                                        className="absolute top-1 left-1 inline-flex items-center overflow-hidden rounded border border-fuchsia-500/60 text-[10px] font-semibold pointer-events-none shadow-sm"
+                                        title={art.prueba_color_tipo === 'revision_anticipada'
+                                          ? 'Arte proveniente de una revisión anticipada aprobada'
+                                          : 'Arte proveniente de una prueba de color aprobada'}
+                                      >
+                                        <span className="px-1.5 py-0.5 bg-fuchsia-500/90 text-white">
+                                          {art.prueba_color_tipo === 'revision_anticipada' ? 'RA' : 'PC'} v{art.prueba_color_version ?? '?'}
+                                        </span>
+                                        <span className="px-1.5 py-0.5 bg-emerald-500/90 text-white border-l border-fuchsia-500/60">Aprobada</span>
+                                      </span>
+                                    )}
+                                    {/* Jos 2026-10-12: badge adicional para 'Estatus Operaciones'
+                                        (texto manual que captura el usuario al asignar el arte).
+                                        Posicion: justo arriba del area oscura del nombre_arte.
+                                        bottom-10 (40px) asegura que no quede tapado. */}
+                                    {art.estatus_operaciones && (
+                                      <span
+                                        className="absolute bottom-10 left-1 max-w-[85%] truncate px-1.5 py-0.5 rounded text-[10px] font-semibold pointer-events-none bg-amber-500/90 text-white shadow-sm"
+                                        title={`Estatus Operaciones: ${art.estatus_operaciones}`}
+                                      >
+                                        {art.estatus_operaciones}
+                                      </span>
+                                    )}
                                     <div className="absolute bottom-0 left-0 right-0 bg-black/70 px-1.5 py-1 pointer-events-none">
                                       <p className="text-[10px] text-zinc-200 truncate" title={art.nombre_arte || art.nombre}>
                                         {art.nombre_arte || art.nombre}
@@ -2816,17 +2972,19 @@ function UploadArtModal({
                                 <label className="block text-[10px] font-medium text-zinc-400 mb-1 mt-1.5">
                                   Estatus Operaciones {idx + 1}
                                 </label>
-                                <textarea
-                                  value={digitalImageEstatusOps.get(id) || ''}
-                                  onChange={(e) => setDigitalImageEstatusOps(prev => {
-                                    const next = new Map(prev);
-                                    next.set(id, e.target.value);
-                                    return next;
-                                  })}
-                                  rows={2}
-                                  placeholder="Estatus de operaciones (opcional)"
-                                  className="w-full px-2 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-cyan-500 resize-none"
-                                />
+                                <div className="flex flex-col gap-1">
+                                  <EstatusOpSelect
+                                    value={digitalImageEstatusOps.get(id) || ''}
+                                    onChange={(v) => setDigitalImageEstatusOps(prev => {
+                                      const next = new Map(prev);
+                                      next.set(id, v);
+                                      return next;
+                                    })}
+                                    selectClassName="w-full px-2 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                                    inputClassName="w-full px-2 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-cyan-500"
+                                    placeholder="Estatus de operaciones (opcional)"
+                                  />
+                                </div>
                               </div>
                             );
                           })}
@@ -2957,6 +3115,36 @@ function UploadArtModal({
                                         : art.estatus?.toLowerCase() === 'pendiente' ? 'bg-orange-500/80 text-white'
                                         : 'bg-zinc-700/80 text-zinc-200'
                                       }`}>{art.tiene_instalado ? 'Instalado' : art.estatus}</span>
+                                    )}
+                                    {/* Jos 2026-10-12: badge ADICIONAL de prueba de color.
+                                        Juntamos los dos marcadores (version + aprobada) en una
+                                        sola esquina para no mezclarlos con los badges de flujo
+                                        normal (estatus_operaciones, arte_aprobado) que viven en
+                                        las esquinas opuestas. */}
+                                    {art.origen_prueba_color && (
+                                      <span
+                                        className="absolute top-1 left-1 inline-flex items-center overflow-hidden rounded border border-fuchsia-500/60 text-[10px] font-semibold pointer-events-none shadow-sm"
+                                        title={art.prueba_color_tipo === 'revision_anticipada'
+                                          ? 'Arte proveniente de una revisión anticipada aprobada'
+                                          : 'Arte proveniente de una prueba de color aprobada'}
+                                      >
+                                        <span className="px-1.5 py-0.5 bg-fuchsia-500/90 text-white">
+                                          {art.prueba_color_tipo === 'revision_anticipada' ? 'RA' : 'PC'} v{art.prueba_color_version ?? '?'}
+                                        </span>
+                                        <span className="px-1.5 py-0.5 bg-emerald-500/90 text-white border-l border-fuchsia-500/60">Aprobada</span>
+                                      </span>
+                                    )}
+                                    {/* Jos 2026-10-12: badge adicional para 'Estatus Operaciones'
+                                        (texto manual que captura el usuario al asignar el arte).
+                                        Posicion: justo arriba del area oscura del nombre_arte.
+                                        bottom-10 (40px) asegura que no quede tapado. */}
+                                    {art.estatus_operaciones && (
+                                      <span
+                                        className="absolute bottom-10 left-1 max-w-[85%] truncate px-1.5 py-0.5 rounded text-[10px] font-semibold pointer-events-none bg-amber-500/90 text-white shadow-sm"
+                                        title={`Estatus Operaciones: ${art.estatus_operaciones}`}
+                                      >
+                                        {art.estatus_operaciones}
+                                      </span>
                                     )}
                                     <div className="absolute bottom-0 left-0 right-0 bg-black/70 px-1.5 py-1 pointer-events-none">
                                       <p className="text-[10px] text-zinc-200 truncate" title={art.nombre_arte || art.nombre}>
@@ -3150,17 +3338,19 @@ function UploadArtModal({
                                 <label className={`block text-[10px] font-medium mb-1 mt-1.5 ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
                                   Estatus Operaciones {idx + 1}
                                 </label>
-                                <textarea
-                                  value={imageEstatusOps.get(id) || ''}
-                                  onChange={(e) => setImageEstatusOps(prev => {
-                                    const next = new Map(prev);
-                                    next.set(id, e.target.value);
-                                    return next;
-                                  })}
-                                  rows={2}
-                                  placeholder="Estatus de operaciones (opcional)"
-                                  className="w-full px-2 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500 resize-none"
-                                />
+                                <div className="flex flex-col gap-1">
+                                  <EstatusOpSelect
+                                    value={imageEstatusOps.get(id) || ''}
+                                    onChange={(v) => setImageEstatusOps(prev => {
+                                      const next = new Map(prev);
+                                      next.set(id, v);
+                                      return next;
+                                    })}
+                                    selectClassName="w-full px-2 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500"
+                                    inputClassName="w-full px-2 py-1.5 text-xs bg-background border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-purple-500"
+                                    placeholder="Estatus de operaciones (opcional)"
+                                  />
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -7011,7 +7201,15 @@ function TaskDetailModal({
         );
       }
 
-      // Subir fotos comprobatorias si existen
+      // Subir fotos comprobatorias si existen.
+      // Akary 2026-11-17: antes el catch era silencioso: si el upload tronaba
+      // (red tirada, archivo corrupto, 413 del back), archivoTestigoUrl quedaba
+      // undefined, onTaskComplete lo omitia del payload y la tarea quedaba
+      // Atendido con archivo_testigo=NULL. El usuario pensaba que habia subido
+      // la foto pero al reabrir el detalle no habia nada ("no sirve" de Jos
+      // 2026-11-10). Ahora el error se muestra con alert y ABORTA la
+      // finalizacion para que el usuario reintente conservando los files en
+      // memoria (no se cierra el modal, no se marca Atendido).
       let archivoTestigoUrl: string | undefined;
       if (recepcionFiles.length > 0) {
         setIsUploadingRecepcion(true);
@@ -7024,6 +7222,12 @@ function TaskDetailModal({
           archivoTestigoUrl = JSON.stringify(uploadedUrls);
         } catch (uploadErr) {
           console.error('Error al subir fotos comprobatorias:', uploadErr);
+          const msg = uploadErr instanceof Error ? uploadErr.message : 'Error desconocido';
+          alert(
+            `No se pudieron subir las fotos comprobatorias:\n\n${msg}\n\n` +
+            'La recepción NO se marco como completada. Revisa tu conexión o el tamaño/formato de las fotos y vuelve a intentar.'
+          );
+          return;
         } finally {
           setIsUploadingRecepcion(false);
         }
@@ -8681,22 +8885,29 @@ function TaskDetailModal({
                           // ni manejo de error — si Spaces respondia con
                           // referrer policy fallido el thumbnail quedaba en 0px
                           // y solo se veia el texto del alt.
+                          // Akary 2026-11-17: antes era <button onClick=window.open>
+                          // y los popup blockers o cualquier error silencioso del navegador
+                          // hacian que al click no pasara nada ("no sirve" de Jos 2026-11-10).
+                          // Un <a href target=_blank> es nativo y nunca se bloquea cuando
+                          // el click viene del usuario. Fallback por si getImageUrl devuelve
+                          // null (url rara): abrir la url cruda igual.
                           return urls.map((url, idx) => {
                             const imgUrl = getImageUrl(url) || url;
                             return (
-                              <button
+                              <a
                                 key={idx}
-                                type="button"
-                                onClick={() => window.open(imgUrl, '_blank')}
+                                href={imgUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
                                 className="w-32 h-32 rounded-lg border border-border overflow-hidden cursor-pointer hover:opacity-90 transition-opacity bg-zinc-900/50 flex items-center justify-center"
-                                title={`Comprobante ${idx + 1}`}
+                                title={`Abrir comprobante ${idx + 1} en nueva pestaña`}
                               >
                                 <ArteImg
                                   src={url}
                                   alt={`Comprobante ${idx + 1}`}
                                   className="w-full h-full object-cover"
                                 />
-                              </button>
+                              </a>
                             );
                           });
                         })()}
@@ -13719,6 +13930,12 @@ function CreateTaskModal({
     } else if (tipo === 'Cliente imprime') {
       // Cliente imprime crea directamente una tarea de Recepción (el cliente entrega los artes ya impresos)
       payload.tipo = 'Recepción';
+      // Jos 2026-11-30 (Asana #1219988146956092): el flujo se salta la
+      // Revisión, así que las reservas deben marcarse como arte APROBADO
+      // automáticamente para que salgan del tab "Sin revisar" y aparezcan
+      // en "Aprobado". El parent lo dispara con este flag después de crear
+      // la tarea.
+      (payload as any)._origenClienteImprime = true;
       payload.titulo = (titulo || '').toLowerCase().startsWith('recepción')
         ? titulo
         : `Recepción - ${titulo || identificador || 'Cliente imprime'}`;
@@ -13730,8 +13947,14 @@ function CreateTaskModal({
       (payload as any).num_impresiones = totalImpresiones;
       // #243 Guia PDF del proveedor va en evidencia.guia_pdf; el modal de
       // Recepción ya la lee desde ahí (ver guiaPdfUrl memo arriba).
+      // Jos 2026-12-01 (Asana #1219988146956092): marcador explícito para
+      // que el back marque arte_aprobado='Aprobado' transaccionalmente con
+      // la creación de la Recepción. Sin este flag, las reservas quedaban
+      // ancladas en el tab "Sin revisar" aunque el flujo avanzara a
+      // recepción/instalación (bug del 30-nov con fix post-mutation frágil).
       const evidenciaCI: Record<string, unknown> = {
         tipo: 'recepcion_normal',
+        origen: 'cliente_imprime',
         impresiones,
       };
       if (guiaPdfUrl) evidenciaCI.guia_pdf = guiaPdfUrl;
@@ -15570,6 +15793,24 @@ export function TareaSeguimientoPage() {
   // con SOLO los items que matchearon, y deselecciona los no-matched.
   const [isCargaCsvModalOpen, setIsCargaCsvModalOpen] = useState(false);
   const [isExportingVersionarioArtes, setIsExportingVersionarioArtes] = useState(false);
+  // Jos 2026-11-26: preview del versionario con filtros desde el gestor de
+  // artes — mismo flujo que Campañas > Versionario pero limitado a la campaña
+  // actual (y a la selección si hay).
+  const [versionarioPreviewOpen, setVersionarioPreviewOpen] = useState(false);
+  const [versionarioPreview, setVersionarioPreview] = useState<VersionarioArtesPreview | null>(null);
+  const [versionarioRawData, setVersionarioRawData] = useState<VersionarioArtesMultiArgs['campanas'] | null>(null);
+  const [versionarioDownloading, setVersionarioDownloading] = useState(false);
+  // Jos 2026-11-30: Orden de Montaje desde el Gestor de Artes — abre el modal
+  // existente filtrado server-side por la campaña actual. `initialTab` arranca
+  // en la pestaña que corresponde a la vista del Gestor donde se picó el botón
+  // (tradicional → 'invian', digital → 'invian-digital').
+  const [ordenesMontajeOpen, setOrdenesMontajeOpen] = useState(false);
+  const [ordenesMontajeInitialTab, setOrdenesMontajeInitialTab] = useState<'invian' | 'invian-digital'>('invian');
+  // Jos 2026-12-04 (#1212503441546088): periodo con el que abre la Orden de
+  // Montaje — catorcenas de lo seleccionado o de todo el tab Aprobado.
+  const [ordenesMontajeInitialPeriodo, setOrdenesMontajeInitialPeriodo] = useState<
+    { catorcenas: string[]; fechaInicio?: string; fechaFin?: string } | undefined
+  >(undefined);
   const [parentAddedArtes, setParentAddedArtes] = useState<ArteExistente[]>([]);
   const [isTaskDetailModalOpen, setIsTaskDetailModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<TaskRow | null>(null);
@@ -15696,7 +15937,10 @@ export function TareaSeguimientoPage() {
   const { data: artesExistentes = [], isLoading: isLoadingArtes } = useQuery({
     queryKey: ['campana-artes-existentes', campanaId],
     queryFn: () => campanasService.getArtesExistentes(campanaId),
-    enabled: campanaId > 0 && (isUploadArtModalOpen || isTaskDetailModalOpen),
+    // Akary 2026-11-13: tambien habilitar en el tab "atender" (Revisar y Aprobar),
+    // porque la logica del boton Aprobar directo necesita saber que artes vienen
+    // de una Revision Anticipada ya aprobada para permitir saltarse la Revision.
+    enabled: campanaId > 0 && (isUploadArtModalOpen || isTaskDetailModalOpen || activeMainTab === 'atender'),
     placeholderData: (prev) => prev,
   });
 
@@ -16160,6 +16404,7 @@ export function TareaSeguimientoPage() {
       archivo_arte: item.archivo || undefined,
       artes_multiples: item.artes_multiples || undefined,
       arte_aprobado: item.arte_aprobado || '',
+      artes_detalle: item.artes_detalle || null,
       imu: item.IMU || '',
       articulo: item.articulo || '',
     };
@@ -17283,6 +17528,21 @@ export function TareaSeguimientoPage() {
     return values;
   }, [inventoryTestigosData]);
 
+  // Jos 2026-11-27: una tarea Impresión/Recepción originada desde el drawer de
+  // Pruebas de Color (RA) NO pertenece al Gestor de Artes — se consume desde el
+  // submodal del arte de la prueba de color. La detectamos por el contenido
+  // JSON: trae pruebaColorId (singular legacy) o pruebaColorIds (array batch).
+  const esTareaDePruebaColor = (t: typeof tareasAPI[number]): boolean => {
+    if (t.tipo !== 'Impresión' && t.tipo !== 'Recepción') return false;
+    if (!t.contenido) return false;
+    try {
+      const c = JSON.parse(t.contenido);
+      if (Number.isFinite(Number(c?.pruebaColorId))) return true;
+      if (Array.isArray(c?.pruebaColorIds) && c.pruebaColorIds.some((x: unknown) => Number.isFinite(Number(x)))) return true;
+      return false;
+    } catch { return false; }
+  };
+
   // Transform tareas from API to TaskRow format (excluye "Seguimiento Campaña" que pertenece a otra pantalla)
   const tasks = useMemo((): TaskRow[] => {
     return tareasAPI
@@ -17290,7 +17550,9 @@ export function TareaSeguimientoPage() {
         if (t.estatus === 'Atendido' || t.estatus === 'Completado' || t.estatus === 'Finalizada' || t.estatus === 'Activada') return false;
         // Solo mostrar tipos que pertenecen al flujo de gestión de artes
         const TIPOS_GESTION_ARTES = ['Revisión de artes', 'Correccion', 'Impresión', 'Recepción', 'Instalación', 'Testigo', 'Programación', 'Programación para Tráfico', 'Orden de Programación', 'Orden de Instalación', 'Orden de Impresión'];
-        return TIPOS_GESTION_ARTES.includes(t.tipo || '');
+        if (!TIPOS_GESTION_ARTES.includes(t.tipo || '')) return false;
+        if (esTareaDePruebaColor(t)) return false;
+        return true;
       })
       .sort((a, b) => b.id - a.id) // Más recientes primero
       .map((t) => ({
@@ -17323,7 +17585,9 @@ export function TareaSeguimientoPage() {
         if (t.estatus !== 'Atendido' && t.estatus !== 'Completado' && t.estatus !== 'Finalizada' && t.estatus !== 'Activada') return false;
         // Solo mostrar tipos que pertenecen al flujo de gestión de artes
         const TIPOS_GESTION_ARTES = ['Revisión de artes', 'Correccion', 'Impresión', 'Recepción', 'Instalación', 'Testigo', 'Programación', 'Programación para Tráfico', 'Orden de Programación', 'Orden de Instalación', 'Orden de Impresión'];
-        return TIPOS_GESTION_ARTES.includes(t.tipo || '');
+        if (!TIPOS_GESTION_ARTES.includes(t.tipo || '')) return false;
+        if (esTareaDePruebaColor(t)) return false;
+        return true;
       })
       .sort((a, b) => b.id - a.id) // Más recientes primero
       .map((t) => ({
@@ -17984,8 +18248,10 @@ export function TareaSeguimientoPage() {
         }
       }
     } else if (allPendiente) {
-      // Todos pendientes de revisión: solo mostrar Revisión de artes
-      availableTipos = ['Revisión de artes'];
+      // Todos pendientes de revisión: Revisión de artes (default) + Cliente imprime
+      // como atajo opcional cuando el cliente imprime y entrega el arte directamente
+      // (va directo a Recepción sin pasar por revisión interna). Jos 2026-10-28.
+      availableTipos = ['Revisión de artes', 'Cliente imprime'];
       initialTipo = 'Revisión de artes';
     } else {
       // Mezcla: mostrar tipos según IMU y tipo de inventario (pero excluir Impresión si ya fue recibido)
@@ -18073,12 +18339,22 @@ export function TareaSeguimientoPage() {
     }
   }, [selectedInventoryIds, selectedInventoryItems, campanaId, calculateTaskTiposConfig, getSelectedImpresionFlowConflicts]);
 
+  // Jos 2026-11-26: abre el modal de preview del Versionario Artes con los
+  // items de la campaña actual. Si hay items seleccionados filtra por ellos;
+  // si no hay selección descarga TODO lo visible en la campaña. Usa el mismo
+  // modal/exporter que el screen Campañas > Versionario para que el Excel
+  // tenga exactamente el mismo formato.
   const handleExportVersionarioArtesSelected = useCallback(async (filterIds?: Set<string>) => {
     if (isExportingVersionarioArtes) return;
+    // Jos 2026-11-26: sin selección = todos los items visibles.
     const idsToUse = filterIds instanceof Set && filterIds.size > 0 ? filterIds : selectedInventoryIds;
-    if (idsToUse.size === 0) return;
+    const hayFiltro = idsToUse.size > 0;
     try {
       setIsExportingVersionarioArtes(true);
+      setVersionarioRawData(null);
+      setVersionarioPreview(null);
+      setVersionarioPreviewOpen(true);
+
       const [conArte, sinArte] = await Promise.all([
         campanasService.getInventarioConArte(campanaId).catch(() => [] as InventarioConArte[]),
         campanasService.getInventarioSinArte(campanaId).catch(() => [] as InventarioConArte[]),
@@ -18086,9 +18362,14 @@ export function TareaSeguimientoPage() {
       const allItems: InventarioConArte[] = [...(conArte || []), ...(sinArte || [])];
       // Misma clave que transformInventarioToRow: `${id}_${grupo}` o `${id}`
       const buildRowKey = (it: any) => it?.grupo ? `${it.id}_${it.grupo}` : String(it.id);
-      const items = allItems.filter(it => idsToUse.has(buildRowKey(it)));
+      const items = hayFiltro
+        ? allItems.filter(it => idsToUse.has(buildRowKey(it)))
+        : allItems;
       if (items.length === 0) {
-        alert('No se encontró inventario para los items seleccionados.');
+        alert(hayFiltro
+          ? 'No se encontró inventario para los items seleccionados.'
+          : 'No hay inventario para descargar en esta campaña.');
+        setVersionarioPreviewOpen(false);
         return;
       }
       // Cargar imagenes_digitales por cada reserva para soportar artes múltiples
@@ -18123,21 +18404,42 @@ export function TareaSeguimientoPage() {
           }
         } catch {/* ignorar reservas sin tradicionales */}
       }));
-      // Usar el mismo exporter que descarga desde el screen Campañas > Versionario
-      // para que el formato del Excel sea el mismo (agrupa por circuito, cabecera,
-      // miniaturas). exportVersionarioArtes (single, legado) tenia bug: nunca setea
-      // a.href al blob y por eso el archivo no bajaba.
-      await exportVersionarioArtesMulti({
-        campanas: [{ campana: campana as any, items, digitalFilesByReserva, notesByUrl }],
-        fileNameSuffix: campana?.nombre ? `_${(campana.nombre as string).replace(/[^\w\-]+/g, '_')}` : `_${campanaId}`,
-      });
+
+      // Jos 2026-11-26: abrir el modal preview (mismo que Campañas > Versionario).
+      const campanasArg: VersionarioArtesMultiArgs['campanas'] = [
+        { campana: campana as any, items, digitalFilesByReserva, notesByUrl },
+      ];
+      setVersionarioRawData(campanasArg);
+      const preview = buildVersionarioArtesPreview({ campanas: campanasArg });
+      setVersionarioPreview(preview);
     } catch (e) {
-      console.error('Error exportando versionario artes:', e);
-      alert('Error al generar el Excel de Versionario Artes. Revisa la consola.');
+      console.error('Error preparando versionario artes:', e);
+      alert('Error al preparar el preview del Versionario Artes. Revisa la consola.');
+      setVersionarioPreviewOpen(false);
     } finally {
       setIsExportingVersionarioArtes(false);
     }
   }, [isExportingVersionarioArtes, selectedInventoryIds, campanaId, campana]);
+
+  // Jos 2026-11-26: descarga desde el modal preview — respeta filtros del
+  // modal (filterKeys) y la opción de descarga rápida (skipImages).
+  const handleDownloadVersionarioFromPreview = useCallback(async (opts: { filterKeys: Set<string> | null; skipImages: boolean }) => {
+    if (!versionarioRawData || versionarioDownloading) return;
+    try {
+      setVersionarioDownloading(true);
+      await exportVersionarioArtesMulti({
+        campanas: versionarioRawData,
+        fileNameSuffix: campana?.nombre ? `_${(campana.nombre as string).replace(/[^\w\-]+/g, '_')}` : `_${campanaId}`,
+        filterKeys: opts.filterKeys,
+        skipImages: opts.skipImages,
+      });
+    } catch (e) {
+      console.error('Error descargando versionario artes:', e);
+      alert('Error al generar el Excel. Revisa la consola.');
+    } finally {
+      setVersionarioDownloading(false);
+    }
+  }, [versionarioRawData, versionarioDownloading, campana, campanaId]);
 
   const handleCreateTask = useCallback(async (task: Partial<TaskRow> & { proveedores_id?: number; nombre_proveedores?: string; impresiones?: Record<string, number> }) => {
     if (task.tipo === 'Impresión') {
@@ -18181,6 +18483,24 @@ export function TareaSeguimientoPage() {
       setCreateTaskError(null);
       queryClient.invalidateQueries({ queryKey: ['campana-tareas', campanaId] });
       queryClient.invalidateQueries({ queryKey: ['campana-inventario-arte', campanaId] });
+
+      // Jos 2026-11-30 (Asana #1219988146956092): Cliente Imprime brinca la
+      // Revisión → las reservas seleccionadas deben quedar como arte
+      // 'Aprobado' para que salgan del tab "Sin revisar" y se vean en el tab
+      // "Aprobado" junto con el flujo normal de recepción/instalación.
+      // Antes se quedaban ancladas en "Sin revisar" aunque la recepción
+      // avanzara y el testimonio final llegara a "Instalado".
+      if ((task as any)._origenClienteImprime) {
+        const reservaIdsNum = reservaIds.map(Number).filter(n => !isNaN(n));
+        if (reservaIdsNum.length > 0) {
+          try {
+            await campanasService.updateArteStatus(campanaId, reservaIdsNum, 'Aprobado');
+            queryClient.invalidateQueries({ queryKey: ['campana-inventario-arte', campanaId] });
+          } catch (e) {
+            console.error('[Cliente imprime] no se pudo marcar reservas como Aprobado:', e);
+          }
+        }
+      }
 
       // Si es Re-impresión, mover inventarios de vuelta a tab de impresiones
       if (task.tipo === 'Re-impresión') {
@@ -19404,22 +19724,71 @@ export function TareaSeguimientoPage() {
                 {activeEstadoArteTab === 'aprobado' && (
                   <button
                     onClick={() => handleExportVersionarioArtesSelected(selectedAprobadosIds)}
-                    disabled={isExportingVersionarioArtes || selectedAprobadosIds.size === 0}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                      selectedAprobadosIds.size > 0
-                        ? 'bg-green-900/50 hover:bg-green-900/70 border-green-500/30'
-                        : 'bg-zinc-800/40 border-zinc-700/40'
-                    }`}
-                    title={selectedAprobadosIds.size === 0 ? 'Selecciona artes aprobados con el checkbox para exportar' : `Descargar Versionario Artes de ${selectedAprobadosIds.size} arte(s) aprobado(s)`}
+                    disabled={isExportingVersionarioArtes}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed bg-green-900/50 hover:bg-green-900/70 border-green-500/30`}
+                    title={selectedAprobadosIds.size > 0
+                      ? `Descargar Versionario Artes de ${selectedAprobadosIds.size} arte(s) seleccionado(s)`
+                      : 'Descargar Versionario Artes de toda la campaña (sin selección)'}
                   >
                     {isExportingVersionarioArtes ? (
                       <Loader2 className="h-3.5 w-3.5 text-green-400 animate-spin" />
                     ) : (
-                      <Download className={`h-3.5 w-3.5 ${selectedAprobadosIds.size > 0 ? 'text-green-400' : 'text-zinc-500'}`} />
+                      <Download className="h-3.5 w-3.5 text-green-400" />
                     )}
-                    <span className={selectedAprobadosIds.size > 0 ? 'text-green-300' : 'text-zinc-500'}>
-                      {isExportingVersionarioArtes ? 'Generando...' : 'Versionario Artes'}
+                    <span className="text-green-300">
+                      {isExportingVersionarioArtes
+                        ? 'Generando...'
+                        : selectedAprobadosIds.size > 0
+                          ? `Versionario Artes (${selectedAprobadosIds.size})`
+                          : 'Versionario Artes'}
                     </span>
+                  </button>
+                )}
+                {/* Jos 2026-11-30: Orden de Montaje desde el sub-tab Aprobado
+                    del Gestor de Artes — abre el modal existente pero filtrado
+                    por la campaña actual. El tab inicial lo elige la selección
+                    del usuario: si todos los seleccionados son Digital arranca
+                    en 'invian-digital', si no en 'invian' (tradicional VP). */}
+                {activeEstadoArteTab === 'aprobado' && (
+                  <button
+                    onClick={() => {
+                      const seleccionados = Array.from(selectedAprobadosIds)
+                        .map(id => selectedInventoryItems.find(it => it.id === id))
+                        .filter((it): it is NonNullable<typeof it> => !!it);
+                      const todosDigital = seleccionados.length > 0
+                        && seleccionados.every(it => it.tradicional_digital === 'Digital');
+                      setOrdenesMontajeInitialTab(todosDigital ? 'invian-digital' : 'invian');
+                      // Jos 2026-12-04 (#1212503441546088): el filtro de periodos
+                      // de la Orden de Montaje debe arrancar con las catorcenas de
+                      // lo seleccionado o, sin selección, de todo lo que está en
+                      // el tab Aprobado del formato activo. Si ningún circuito
+                      // tiene catorcena (p.ej. periodo mensual), se manda el
+                      // rango de fechas de inicio/fin.
+                      const formatoActual = activeFormat === 'tradicional' ? 'Tradicional' : 'Digital';
+                      const baseOrden = seleccionados.length > 0
+                        ? seleccionados
+                        : filteredAtenderData.filter(it => it.estado_arte === 'aprobado' && it.tradicional_digital === formatoActual);
+                      const catorcenasOrden = Array.from(new Set(
+                        baseOrden
+                          .filter(it => it.catorcena > 0 && it.anio > 0)
+                          .map(it => `${it.catorcena}-${it.anio}`)
+                      ));
+                      let fechaInicioOrden: string | undefined;
+                      let fechaFinOrden: string | undefined;
+                      if (catorcenasOrden.length === 0) {
+                        const inicios = baseOrden.map(it => it.inicio_periodo).filter(Boolean).sort();
+                        const fines = baseOrden.map(it => it.fin_periodo).filter(Boolean).sort();
+                        fechaInicioOrden = inicios[0] || undefined;
+                        fechaFinOrden = fines[fines.length - 1] || undefined;
+                      }
+                      setOrdenesMontajeInitialPeriodo({ catorcenas: catorcenasOrden, fechaInicio: fechaInicioOrden, fechaFin: fechaFinOrden });
+                      setOrdenesMontajeOpen(true);
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors bg-indigo-900/50 hover:bg-indigo-900/70 border-indigo-500/30`}
+                    title="Abrir Orden de Montaje de esta campaña"
+                  >
+                    <ClipboardList className="h-3.5 w-3.5 text-indigo-300" />
+                    <span className="text-indigo-200">Orden de Montaje</span>
                   </button>
                 )}
                 {permissions.canEditGestionArtes && (
@@ -19472,40 +19841,93 @@ export function TareaSeguimientoPage() {
                       </>
                     )}
                   </button>
-                  {/* Boton Aprobar oculto en sub-tabs Sin Revisar, En Revisión
-                      y Aprobado: el flujo correcto pasa por una tarea de Revisión
-                      de artes; el atajo directo solo aplica al sub-tab Rechazado
-                      (re-aprobar algo previamente rechazado). */}
+                  {/* Boton "Aprobar" directo (sin crear tarea de Revisión).
+                      Habilitado en sub-tabs Sin Revisar, En Revisión y Rechazado
+                      (los estados pre-aprobación). Jos 2026-10-28: para evitar que
+                      se use como atajo indiscriminado, solo se activa cuando TODOS
+                      los artes seleccionados tienen Estatus Operaciones = "En Uso".
+                      Akary 2026-11-13: tambien se activa cuando TODOS los artes de
+                      los items seleccionados provienen de una Revision Anticipada
+                      ya aprobada (biblioteca de artes RA), para saltarse la tarea
+                      de Revision cuando el arte ya fue validado upstream. */}
                   {permissions.canApproveArteSinRevisar
                     && activeEstadoArteTab !== 'aprobado'
-                    && activeEstadoArteTab !== 'sin_revisar'
-                    && activeEstadoArteTab !== 'en_revision'
                     && (() => {
-                    const itemsSinRevisar = selectedInventoryItems.filter(item => item.estado_arte === 'sin_revisar');
-                    const hasSinRevisar = itemsSinRevisar.length > 0;
+                    const itemsPreAprobacion = selectedInventoryItems.filter(item =>
+                      item.estado_arte === 'sin_revisar' || item.estado_arte === 'en_revision' || item.estado_arte === 'rechazado'
+                    );
+                    const hasItems = itemsPreAprobacion.length > 0;
+                    // Verifica que TODOS los artes del item tengan estatus_operaciones = "En Uso".
+                    // Parsea artes_detalle (JSON) poblado por getInventarioConArte para tradicionales.
+                    // Items digitales (sin artes_detalle) o items sin arte asignado no pueden
+                    // aprobarse directo por este botón, siguen el flujo normal de Revisión.
+                    const itemAllEnUso = (item: InventoryRow): boolean => {
+                      if (!item.artes_detalle) return false;
+                      try {
+                        const parsed = JSON.parse(item.artes_detalle);
+                        if (!Array.isArray(parsed) || parsed.length === 0) return false;
+                        return parsed.every((art: { estatus_operaciones?: string | null }) =>
+                          ((art?.estatus_operaciones || '') + '').trim() === 'En Uso'
+                        );
+                      } catch {
+                        return false;
+                      }
+                    };
+                    const allEnUso = hasItems && itemsPreAprobacion.every(itemAllEnUso);
+                    // Akary 2026-11-13: set de URLs de artes que estan en la biblioteca
+                    // como RA aprobada. Un item califica para skip-revision si TODOS
+                    // sus artes (artes_detalle) tienen archivo en este set.
+                    const raAprobadaUrls = new Set(
+                      (artesExistentes || [])
+                        .filter(a => a.origen_prueba_color && a.prueba_color_tipo === 'revision_anticipada')
+                        .map(a => (a.url || '').trim())
+                        .filter(Boolean)
+                    );
+                    const itemAllFromRAAprobada = (item: InventoryRow): boolean => {
+                      if (!item.artes_detalle || raAprobadaUrls.size === 0) return false;
+                      try {
+                        const parsed = JSON.parse(item.artes_detalle);
+                        if (!Array.isArray(parsed) || parsed.length === 0) return false;
+                        return parsed.every((art: { archivo?: string | null }) =>
+                          raAprobadaUrls.has(((art?.archivo || '') + '').trim())
+                        );
+                      } catch {
+                        return false;
+                      }
+                    };
+                    const allFromRA = hasItems && itemsPreAprobacion.every(itemAllFromRAAprobada);
+                    const canApprove = hasItems && (allEnUso || allFromRA);
+                    const disabledReason = !hasItems
+                      ? 'Selecciona artes pendientes de aprobación'
+                      : (!allEnUso && !allFromRA)
+                        ? 'Solo se puede aprobar directo si todos los artes seleccionados tienen Estatus Operaciones = "En Uso" o provienen de una Revisión Anticipada aprobada'
+                        : '';
                     return (
                       <button
                         onClick={() => {
-                          const reservaIds = itemsSinRevisar.flatMap(item =>
+                          const reservaIds = itemsPreAprobacion.flatMap(item =>
                             item.rsv_id.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id))
                           );
                           if (reservaIds.length > 0) {
+                            const comentario = allEnUso
+                              ? 'Aprobación directa (Estatus Operaciones: En Uso)'
+                              : 'Aprobación directa (arte proviene de Revisión Anticipada aprobada)';
                             updateArteStatusMutation.mutate({
                               reservaIds,
                               status: 'Aprobado',
-                              comentario: 'Aprobación directa desde Revisar y Aprobar',
+                              comentario,
                             });
                           }
                         }}
-                        disabled={!hasSinRevisar || updateArteStatusMutation.isPending}
+                        disabled={!canApprove || updateArteStatusMutation.isPending}
                         className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                          hasSinRevisar && !updateArteStatusMutation.isPending
+                          canApprove && !updateArteStatusMutation.isPending
                             ? 'bg-green-600 hover:bg-green-700 text-white'
                             : isDark ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
                         }`}
-                        title={hasSinRevisar
-                          ? `Aprobar ${itemsSinRevisar.length} arte(s) en estado "Sin revisar"`
-                          : 'Selecciona artes en estado "Sin revisar" para aprobar'}
+                        title={canApprove
+                          ? `Aprobar ${itemsPreAprobacion.length} arte(s) directamente`
+                          : disabledReason}
                       >
                         {updateArteStatusMutation.isPending ? (
                           <>
@@ -22874,6 +23296,30 @@ Por favor registra la cantidad de impresiones recibidas.`,
           contextoNombre={campana.nombre}
         />
       )}
+
+      {/* Jos 2026-11-26: preview del Versionario Artes desde el gestor de
+          artes — mismo modal que Campañas > Versionario pero cargado SOLO
+          con los items de la campaña actual (filtrado por selección si la
+          hay). Permite filtrar en el modal y descargar el Excel. */}
+      <VersionarioArtesPreviewModal
+        isOpen={versionarioPreviewOpen}
+        onClose={() => setVersionarioPreviewOpen(false)}
+        preview={versionarioPreview}
+        isLoading={isExportingVersionarioArtes && !versionarioPreview}
+        isDownloading={versionarioDownloading}
+        onDownload={handleDownloadVersionarioFromPreview}
+      />
+
+      {/* Jos 2026-11-30: Orden de Montaje del Gestor de Artes — mismo modal que
+          Campañas > Órdenes de Montaje pero filtrado server-side por la campaña
+          actual (ver OrdenesMontajeModalProps.campaniaId). */}
+      <OrdenesMontajeModal
+        isOpen={ordenesMontajeOpen}
+        onClose={() => setOrdenesMontajeOpen(false)}
+        campaniaId={campanaId}
+        initialTab={ordenesMontajeInitialTab}
+        initialPeriodo={ordenesMontajeInitialPeriodo}
+      />
 
     </div>
   );

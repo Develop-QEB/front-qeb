@@ -403,6 +403,15 @@ export interface ArteExistente {
   nombre_generico?: string | null;     // valor único compartido por el batch (modo Genérico)
   estatus?: string | null;     // estatus del arte (Aprobado / Rechazado / Pendiente / etc.)
   tiene_instalado?: boolean;   // true si alguna reserva que usa este arte ya esta instalada
+  // Jos 2026-10-12: marca ADICIONAL. Si true, el arte proviene de una prueba
+  // de color aprobada; se muestra un badge extra en la biblioteca sin
+  // reemplazar las etiquetas del flujo (Instalado, Pendiente, etc.).
+  origen_prueba_color?: boolean;
+  prueba_color_version?: number | null;
+  prueba_color_enlace_externo?: string | null;
+  // Jos 2026-10-23: 'prueba_color' | 'revision_anticipada'. Define el prefijo
+  // del badge (PC vN vs RA vN) en la biblioteca de artes.
+  prueba_color_tipo?: 'prueba_color' | 'revision_anticipada' | null;
 }
 
 // Órdenes de Montaje
@@ -1563,6 +1572,30 @@ export const campanasService = {
     return response.data.data;
   },
 
+  // Akary 2026-11-13: persistir arte en biblioteca_artes DESDE que se sube
+  // (antes solo entraba al completar assignArte*). Idempotente por
+  // (campania_id, archivo). Si el POST falla el front debe seguir funcionando
+  // con addedArtes (fallback), por eso el caller lo maneja con try/catch.
+  async addToBibliotecaArtes(
+    id: number,
+    payload: {
+      archivo: string;
+      tipo: 'tradicional' | 'digital';
+      nombre_arte?: string | null;
+      nota?: string | null;
+      estatus_operaciones?: string | null;
+      nombre_generico?: string | null;
+    },
+  ): Promise<void> {
+    const response = await api.post<ApiResponse<{ archivo: string; tipo: string }>>(
+      `/campanas/${id}/biblioteca-artes`,
+      payload,
+    );
+    if (!response.data.success) {
+      throw new Error(response.data.error || 'Error al persistir arte en biblioteca');
+    }
+  },
+
   async verificarArteExistente(id: number, params: { nombre?: string; url?: string }): Promise<{ existe: boolean; nombre: string; usos: number; url: string | null }> {
     const response = await api.post<ApiResponse<{ existe: boolean; nombre: string; usos: number; url: string | null }>>(
       `/campanas/${id}/verificar-arte`,
@@ -1593,6 +1626,9 @@ async getUsuarios(): Promise<{ id: number; nombre: string }[]> {
     yearInicio?: number;
     yearFin?: number;
     ocupacion?: 'vendido' | 'disponible' | 'todo';
+    // Jos 2026-11-30: cuando la Orden de Montaje se abre desde el Gestor de
+    // Artes de una campaña, se pasa el id para que el back filtre server-side.
+    campania_id?: number;
   } = {}): Promise<OrdenMontajeCAT[]> {
     const response = await api.get<ApiResponse<OrdenMontajeCAT[]>>('/campanas/ordenes-montaje/cat', { params });
     if (!response.data.success || !response.data.data) {
@@ -1608,6 +1644,7 @@ async getUsuarios(): Promise<{ id: number; nombre: string }[]> {
     yearInicio?: number;
     yearFin?: number;
     ocupacion?: 'vendido' | 'disponible' | 'todo';
+    campania_id?: number;
   } = {}): Promise<OrdenMontajeINVIAN[]> {
     const response = await api.get<ApiResponse<OrdenMontajeINVIAN[]>>('/campanas/ordenes-montaje/invian', { params });
     if (!response.data.success || !response.data.data) {

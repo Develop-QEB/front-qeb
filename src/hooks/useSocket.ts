@@ -700,6 +700,41 @@ export function useSocketInventarioRealtime(
 }
 
 /**
+ * Jos 2026-11-27: hook para que el modal de Pruebas de Color se actualice
+ * EN VIVO cuando otro usuario aprueba/rechaza/reenvía pruebas del mismo
+ * circuito (ej. Jos marca desde Diseño mientras el asesor mira el modal).
+ * Invalida las queries de pruebas y tareas de la propuesta — react-query
+ * refetcha solo las que estén montadas en pantalla.
+ */
+export function useSocketPruebasColor(propuestaId: number | null) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!propuestaId || propuestaId <= 0) return;
+    const socket = getSocket();
+    const refrescar = () => {
+      queryClient.invalidateQueries({ queryKey: ['pruebas-color'] });
+      queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'propuesta', propuestaId] });
+      queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'tareas'] });
+      queryClient.invalidateQueries({ queryKey: ['tareas'] });
+      queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
+    };
+    const eventos = [
+      SOCKET_EVENTS.NOTIFICACION_NUEVA,
+      SOCKET_EVENTS.TAREA_CREADA,
+      SOCKET_EVENTS.TAREA_ACTUALIZADA,
+      SOCKET_EVENTS.TAREA_ELIMINADA,
+      SOCKET_EVENTS.ARTE_APROBADO,
+      SOCKET_EVENTS.ARTE_RECHAZADO,
+      SOCKET_EVENTS.ARTE_SUBIDO,
+    ];
+    for (const ev of eventos) socket.on(ev, refrescar);
+    return () => {
+      for (const ev of eventos) socket.off(ev, refrescar);
+    };
+  }, [propuestaId, queryClient]);
+}
+
+/**
  * Hook para escuchar cambios en miembros de equipos (para actualizar selects de asignados)
  */
 export function useSocketEquipos() {

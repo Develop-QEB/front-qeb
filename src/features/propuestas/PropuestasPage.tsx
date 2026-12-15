@@ -1683,6 +1683,21 @@ export function PropuestasPage() {
   const [approvePropuesta, setApprovePropuesta] = useState<Propuesta | null>(null);
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [pruebaColorPropuesta, setPruebaColorPropuesta] = useState<Propuesta | null>(null);
+  // Jos 2026-12-08: marca si el modal se abrió desde un deep-link de tarea
+  // PC/RA (no desde clic normal en una fila). Si así fue, al cerrar el modal
+  // mandamos a /notificaciones — el usuario (p.ej. rol Diseño) no venia a
+  // explorar propuestas: venia a atender esa tarea y vuelve al drawer.
+  const [pruebaColorAbiertoDesdeDeepLink, setPruebaColorAbiertoDesdeDeepLink] = useState(false);
+  // Jos 2026-10-12: cuando la propuesta se abre desde la tarea de rechazo
+  // de prueba de color, abrimos el modal directo en el formulario de nueva
+  // solicitud con el circuito original preseleccionado para subir v2.
+  const [pruebaColorInitialScId, setPruebaColorInitialScId] = useState<number | undefined>(undefined);
+  const [pruebaColorInitialTab, setPruebaColorInitialTab] = useState<'pruebas' | 'nueva' | undefined>(undefined);
+  // Jos 2026-11-12: deep-link desde Mis Tareas para abrir la tarea exacta.
+  // El consumo one-shot lo hace el propio PruebasColorModal con useRef, así
+  // que aquí lo mantenemos vivo mientras el modal esté abierto; sólo se
+  // limpia en el onClose del modal junto con el resto del state de contexto.
+  const [pruebaColorInitialTareaId, setPruebaColorInitialTareaId] = useState<number | undefined>(undefined);
   const puedePruebaColor = puedeGestionarPruebaColor(user?.rol);
   const [selectedPropuestaForAssign, setSelectedPropuestaForAssign] = useState<Propuesta | null>(null);
   const [propuestaBloqueadaStatus, setPropuestaBloqueadaStatus] = useState<string | null>(null);
@@ -1691,19 +1706,55 @@ export function PropuestasPage() {
   useEffect(() => {
     const viewIdParam = searchParams.get('viewId');
     const searchParam = searchParams.get('search');
+    // Deep-link desde notificacion de tarea Revisión / Seguimiento Prueba de Color:
+    // abrir el modal de prueba de color de la propuesta directamente, en vez
+    // de mandar al Gestor de Artes. Feedback Jos 2026-10-06.
+    const pruebaColorTareaId = searchParams.get('pruebaColorTareaId');
+    // Jos 2026-10-12: deep-link para abrir modal en 'nueva' con circuito
+    // preseleccionado (caso: tarea de rechazo → subir v2).
+    const pruebaColorNuevaScIdParam = searchParams.get('pruebaColorNuevaScId');
 
     if (viewIdParam) {
       const id = parseInt(viewIdParam, 10);
       if (!isNaN(id)) {
-        // Fetch propuesta and open modal
-        propuestasService.getById(id).then((propuesta) => {
-          if (propuesta.status === 'Aprobada' || propuesta.status === 'Pase a ventas') {
-            setPropuestaBloqueadaStatus(propuesta.status);
-            return;
+        // Jos 2026-12-08: cuando el deep-link viene de una tarea de Prueba
+        // de Color / Revision Anticipada, abrir el modal SIN pasar por
+        // propuestasService.getById(). El rol Diseño no tiene permiso en
+        // GET /propuestas/:id y el .catch silenciaba el 403: resultado era
+        // que llegaba a /propuestas y el modal nunca abria. El modal
+        // interno (PruebasColorModal) solo necesita el propuestaId para
+        // hacer sus propios fetches de pruebas/tareas con endpoints que
+        // Diseño si puede llamar.
+        if (pruebaColorTareaId || pruebaColorNuevaScIdParam) {
+          const stubPropuesta = { id, nombre_campania: null } as unknown as Propuesta;
+          if (pruebaColorNuevaScIdParam) {
+            const scId = parseInt(pruebaColorNuevaScIdParam, 10);
+            setPruebaColorInitialScId(Number.isFinite(scId) ? scId : undefined);
+            setPruebaColorInitialTab('pruebas');
+          } else if (pruebaColorTareaId) {
+            setPruebaColorInitialScId(undefined);
+            setPruebaColorInitialTab(undefined);
+            const parsed = parseInt(pruebaColorTareaId, 10);
+            setPruebaColorInitialTareaId(Number.isFinite(parsed) ? parsed : undefined);
           }
-          setSelectedPropuestaForAssign(propuesta);
-          setShowAssignModal(true);
-        }).catch(console.error);
+          setPruebaColorAbiertoDesdeDeepLink(true);
+          setPruebaColorPropuesta(stubPropuesta);
+        } else {
+          // Flujo normal: abrir modal de Asignar Inventario (requiere
+          // getById para validar status).
+          propuestasService.getById(id).then((propuesta) => {
+            // Guard: no abrir el modal de Asignar Inventario si la propuesta
+            // ya paso a ventas (caso Oral B 30-oct-2026). El modal permitia
+            // agregar circuitos y las reservas nacian 'Reservado' colgadas,
+            // invisibles para candados anti-choque.
+            if (propuesta.status === 'Aprobada' || propuesta.status === 'Pase a ventas') {
+              setPropuestaBloqueadaStatus(propuesta.status);
+              return;
+            }
+            setSelectedPropuestaForAssign(propuesta);
+            setShowAssignModal(true);
+          }).catch(console.error);
+        }
       }
       setSearchParams({}, { replace: true });
     } else if (searchParam) {
@@ -3032,9 +3083,24 @@ export function PropuestasPage() {
       {pruebaColorPropuesta && (
         <PruebasColorModal
           isOpen={!!pruebaColorPropuesta}
-          onClose={() => setPruebaColorPropuesta(null)}
+          onClose={() => {
+            const veniaDeDeepLink = pruebaColorAbiertoDesdeDeepLink;
+            setPruebaColorPropuesta(null);
+            setPruebaColorInitialScId(undefined);
+            setPruebaColorInitialTab(undefined);
+            setPruebaColorInitialTareaId(undefined);
+            setPruebaColorAbiertoDesdeDeepLink(false);
+            // Jos 2026-12-08: si el modal se abrio desde un deep-link de
+            // tarea PC/RA (p.ej. rol Diseño que ni siquiera tiene acceso
+            // al modulo de Propuestas en el sidebar) al cerrar lo mandamos
+            // de regreso a /notificaciones — no venia a explorar propuestas.
+            if (veniaDeDeepLink) navigate('/notificaciones');
+          }}
           propuestaId={pruebaColorPropuesta.id}
           contextoNombre={pruebaColorPropuesta.nombre_campania || undefined}
+          initialScId={pruebaColorInitialScId}
+          initialTab={pruebaColorInitialTab}
+          initialTareaId={pruebaColorInitialTareaId}
         />
       )}
     </div>
