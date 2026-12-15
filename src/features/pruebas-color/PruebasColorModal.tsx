@@ -3236,12 +3236,9 @@ function AtenderTareaModal({
   // corregirlos todos antes de habilitar el botón masivo (no se permite
   // enviar parcial — debe corregir las N pruebas para crear UNA sola
   // tarea Revisión de artes nueva). NO abrir si la tarea ya está cerrada.
-  // Jos 2026-12-15: también con UN solo arte: el form (archivo, link, nota)
-  // viene abierto de una vez en lugar de tener que dar clic en
-  // "Subir nueva versión".
   useEffect(() => {
     if (!avisoRechazo) return;
-    if (avisoRechazo.artes.length === 0) return;
+    if (avisoRechazo.artes.length <= 1) return;
     if (tareaYaCerrada) return;
     setReenvioForms(prev => {
       let next = prev;
@@ -3772,7 +3769,7 @@ function AtenderTareaModal({
           onClick={() => openReenvio(arte.pruebaColorId!, arte.nombreArte || '')}
           className={`mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
         >
-          <Upload className="h-3.5 w-3.5" /> Subir nueva versión
+          <Upload className="h-3.5 w-3.5" /> Realizar corrección
         </button>
       )}
       {arte.pruebaColorId && reenvioForms.has(arte.pruebaColorId) && (() => {
@@ -4388,7 +4385,7 @@ function AtenderTareaModal({
                         onClick={() => openReenvio(arte.pruebaColorId!, arte.nombreArte || '')}
                         className={`mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
                       >
-                        <Upload className="h-3.5 w-3.5" /> Subir nueva versión
+                        <Upload className="h-3.5 w-3.5" /> Realizar corrección
                       </button>
                     )}
                     {/* Form inline de reenvío POR ARTE — nombre + archivo + link.
