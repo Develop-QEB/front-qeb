@@ -548,7 +548,15 @@ export function buildDeliveryNote(
     // en vez de $130,200). Al meter la tarifa en la llave, cada tarifa va en su línea.
     const tarifaLinea = (it: typeof itemsForAPS[number]): number =>
       Number(it.tarifa_bruta_sc) || Number(it.tarifa_publica_sc) || Number(it.tarifa_publica) || 0;
-    const lineaKey = (it: typeof itemsForAPS[number]): string => `${it.articulo || ''}||${tarifaLinea(it)}`;
+    // IM-*: una línea de DeliveryNote POR GRUPO (solicitud_caras_id), aunque
+    // compartan artículo y tarifa — IMU cuadra montaje/direcciones por grupo.
+    // RT/otros siguen agrupando por artículo+tarifa (bug 81219). Caso 81825.
+    const lineaKey = (it: typeof itemsForAPS[number]): string => {
+      const _baseKey = `${it.articulo || ''}||${tarifaLinea(it)}`;
+      return (it.articulo || '').toUpperCase().startsWith('IM-')
+        ? `${_baseKey}||${it.solicitud_caras_id ?? ''}`
+        : _baseKey;
+    };
     const uniqueLineKeys = [...new Set(itemsForAPS.map(lineaKey))];
 
     // Detectar tipo de período una vez por DN. Ambos (catorcena y mensual)
