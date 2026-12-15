@@ -4472,8 +4472,12 @@ function AtenderTareaModal({
           )}
 
           {/* Enlace externo adjunto a la prueba (Drive, Dropbox, etc.) —
-              Jos 2026-10-12: puede venir junto con archivo o en lugar de el. */}
-          {prueba.enlace_externo && (
+              Jos 2026-10-12: puede venir junto con archivo o en lugar de el.
+              Jos 2026-12-15: en el modelo de carpetas el enlace ya sale por
+              artículo (CLIENTE/INTERNO arriba) y la prueba "Enlace del
+              cliente" lo repetía aquí abajo; solo se muestra para pruebas
+              legacy sin carpeta. */}
+          {prueba.enlace_externo && prueba.carpeta_id == null && (
             <div>
               <div className={`flex items-center gap-1.5 text-[10px] uppercase tracking-wide font-semibold mb-1 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
                 <ExternalLink className="h-3 w-3" /> Link externo del arte
