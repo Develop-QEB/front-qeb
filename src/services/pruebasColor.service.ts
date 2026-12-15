@@ -105,6 +105,9 @@ export interface PruebaColorCarpeta {
   pruebas: Array<{
     id: number;
     archivo: string;
+    // Aylin/IMU 2026-12-15: prueba "enlace" (carpeta mandada solo con el
+    // enlace del cliente) trae archivo vacío y el link aquí.
+    enlace_externo?: string | null;
     nombre_arte: string | null;
     estatus: string;
     version: number;

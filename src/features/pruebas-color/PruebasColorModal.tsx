@@ -1147,15 +1147,20 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       // Jos 2026-12-01 (Fase 3): resumen del total de artes
                       // que se van a mandar (suma por todas las carpetas).
                       let artesTotal = 0;
+                      // Aylin/IMU 2026-12-15 (vía Jos): carpetas que van solo
+                      // con el enlace del cliente, sin artes.
+                      let soloEnlace = 0;
                       for (const c of Object.values(carpetasForm)) {
+                        let conArte = false;
                         for (const a of c.artes) {
-                          if (a.url) artesTotal++;
+                          if (a.url) { artesTotal++; conArte = true; }
                         }
+                        if (!conArte && c.enlaceCliente.trim()) soloEnlace++;
                       }
                       if (artesTotal === 0 && carpetasAgrupadas.length === 0) return null;
                       return (
                         <p className={`mt-2 text-[11px] ${isDark ? 'text-amber-300/80' : 'text-amber-700'}`}>
-                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total.
+                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total{soloEnlace > 0 ? ` (${soloEnlace} solo con enlace del cliente)` : ''}.
                         </p>
                       );
                     })()}
@@ -1213,13 +1218,13 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                               placeholder="Link del cliente (Drive, WeTransfer, etc.)"
                             />
                             <p className={`text-[10px] mt-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                              Visible solo en revisión y correcciones. No se propaga a impresión/recepción.
+                              Visible solo en revisión y correcciones. No se propaga a impresión/recepción. Si aún no tienes los artes, puedes mandar la solicitud solo con este enlace.
                             </p>
                           </div>
 
                           <div>
                             <div className="flex items-center justify-between mb-1.5">
-                              <label className={labelCls}>Arte(s) *</label>
+                              <label className={labelCls}>Arte(s){carpeta.enlaceCliente.trim() ? ' (opcional, ya hay enlace del cliente)' : ' *'}</label>
                               {carpeta.artes.length > 1 && (
                                 <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
                                   {carpeta.artes.length} artes
@@ -1356,8 +1361,11 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                           }
                           artesOk.push({ archivo: s.url, nombre_arte: nombre });
                         }
-                        if (artesOk.length === 0) {
-                          setError(`Carpeta ${g.articulo}: sube al menos un archivo`);
+                        // Aylin/IMU 2026-12-15 (vía Jos): se puede mandar la
+                        // solicitud solo con el enlace del cliente cuando aún
+                        // no tienen los artes. El back crea una prueba "enlace".
+                        if (artesOk.length === 0 && !enlace) {
+                          setError(`Carpeta ${g.articulo}: sube al menos un arte o pon el enlace del cliente`);
                           return;
                         }
                         carpetasPayload.push({
@@ -1387,7 +1395,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       createMutation.isPending ||
                       subiendoAlguno ||
                       carpetasAgrupadas.length === 0 ||
-                      !Object.values(carpetasForm).some(c => c.artes.some(a => a.url && a.nombreArte.trim()))
+                      !Object.values(carpetasForm).some(c => c.enlaceCliente.trim() || c.artes.some(a => a.url && a.nombreArte.trim()))
                     }
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-fuchsia-600 hover:bg-fuchsia-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
