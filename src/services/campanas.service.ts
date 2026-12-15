@@ -333,6 +333,13 @@ export interface CampanaUpdateData {
   marca_nombre?: string;
   asesor?: string;
   sap_database?: string;
+  unidad_negocio?: string;
+  marca_id?: number;
+  producto_id?: number;
+  producto_nombre?: string;
+  agencia?: string;
+  categoria_id?: number;
+  categoria_nombre?: string;
 }
 
 export interface HistorialItem {

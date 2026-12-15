@@ -1860,6 +1860,13 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
           marca_nombre: selectedClienteCuic.T2_U_Marca,
           asesor: selectedClienteCuic.ASESOR_U_Asesor,
           sap_database: selectedClienteCuic.sap_database,
+          unidad_negocio: selectedClienteCuic.T1_U_UnidadNegocio,
+          marca_id: selectedClienteCuic.T1_U_IDMarca,
+          producto_id: selectedClienteCuic.T2_U_IDProducto,
+          producto_nombre: selectedClienteCuic.T2_U_Producto,
+          agencia: selectedClienteCuic.T0_U_Agencia,
+          categoria_id: selectedClienteCuic.T2_U_IDCategoria,
+          categoria_nombre: selectedClienteCuic.T2_U_Categoria,
         } : {}),
       });
 
@@ -3811,6 +3818,13 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
             marca_nombre: selectedClienteCuic.T2_U_Marca,
             asesor: selectedClienteCuic.ASESOR_U_Asesor,
             sap_database: selectedClienteCuic.sap_database,
+            unidad_negocio: selectedClienteCuic.T1_U_UnidadNegocio,
+            marca_id: selectedClienteCuic.T1_U_IDMarca,
+            producto_id: selectedClienteCuic.T2_U_IDProducto,
+            producto_nombre: selectedClienteCuic.T2_U_Producto,
+            agencia: selectedClienteCuic.T0_U_Agencia,
+            categoria_id: selectedClienteCuic.T2_U_IDCategoria,
+            categoria_nombre: selectedClienteCuic.T2_U_Categoria,
           } : {}),
         });
 
