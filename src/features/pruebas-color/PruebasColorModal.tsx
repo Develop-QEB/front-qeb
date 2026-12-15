@@ -2850,6 +2850,8 @@ function AtenderTareaModal({
     archivoUrl: string | null;
     archivoNombre: string;
     enlace: string;
+    // Jos 2026-12-15: nota para Diseño; viaja a la nueva tarea de Revisión.
+    nota: string;
     subiendo: boolean;
     error: string | null;
   };
@@ -2866,6 +2868,7 @@ function AtenderTareaModal({
         archivoUrl: null,
         archivoNombre: '',
         enlace: '',
+        nota: '',
         subiendo: false,
         error: null,
       });
@@ -2902,15 +2905,15 @@ function AtenderTareaModal({
   const enviarUnReenvio = async (pruebaId: number): Promise<boolean> => {
     const form = reenvioForms.get(pruebaId);
     if (!form) return false;
-    if (!form.archivoUrl && !form.enlace.trim()) {
-      updateReenvio(pruebaId, { error: 'Debes subir un archivo o pegar un link del arte.' });
-      return false;
-    }
+    // Jos 2026-12-15: ya no es obligatorio subir archivo o link; si no viene
+    // nada, el back reenvía el arte actual (p.ej. el link del cliente ya
+    // actualizado) y la nota le llega a Diseño en la tarea de Revisión.
     try {
       await pruebasColorService.reenviar(pruebaId, {
         archivo: form.archivoUrl || '',
         enlace_externo: form.enlace.trim() || null,
         nombre_arte: form.nombre.trim() || form.nombreOriginal,
+        nota_correccion: form.nota.trim() || undefined,
       });
       return true;
     } catch (e) {
@@ -2940,11 +2943,7 @@ function AtenderTareaModal({
   const confirmarReenvioMasivo = async () => {
     setReenvioMasivoError(null);
     const entries = Array.from(reenvioForms.entries());
-    const faltantes = entries.filter(([, f]) => !f.archivoUrl && !f.enlace.trim()).map(([id]) => id);
-    if (faltantes.length > 0) {
-      setReenvioMasivoError(`Faltan archivos o links en ${faltantes.length} arte${faltantes.length === 1 ? '' : 's'}. Debes corregir TODOS antes de enviar.`);
-      return;
-    }
+    // Jos 2026-12-15: archivo/link opcionales (ver enviarUnReenvio).
     setReenvioGuardando(true);
     try {
       await pruebasColorService.reenviarBatch({
@@ -2953,6 +2952,7 @@ function AtenderTareaModal({
           archivo: f.archivoUrl || '',
           enlace_externo: f.enlace.trim() || null,
           nombre_arte: f.nombre.trim() || f.nombreOriginal,
+          nota_correccion: f.nota.trim() || undefined,
         })),
       });
       queryClient.invalidateQueries({ queryKey: ['pruebas-color'] });
@@ -3220,6 +3220,7 @@ function AtenderTareaModal({
             archivoUrl: null,
             archivoNombre: '',
             enlace: '',
+            nota: '',
             subiendo: false,
             error: null,
           });
@@ -3721,7 +3722,7 @@ function AtenderTareaModal({
               />
             </div>
             <div>
-              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo (JPG/PNG/MP4)</label>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo nuevo (JPG/PNG/MP4, opcional)</label>
               <input
                 type="file"
                 accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
@@ -3752,6 +3753,17 @@ function AtenderTareaModal({
                 placeholder="https://..."
                 disabled={reenvioGuardando}
                 className={`w-full text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Nota para Diseño (opcional)</label>
+              <textarea
+                rows={2}
+                value={f.nota}
+                onChange={(e) => updateReenvio(pid, { nota: e.target.value })}
+                placeholder="Ej. Ya actualicé los artes en el link del cliente, favor de revisar de nuevo"
+                disabled={reenvioGuardando}
+                className={`w-full text-xs rounded border px-2 py-1.5 resize-none ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
               />
             </div>
             {f.error && (
@@ -4280,7 +4292,7 @@ function AtenderTareaModal({
                             />
                           </div>
                           <div>
-                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo (JPG/PNG/MP4)</label>
+                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo nuevo (JPG/PNG/MP4, opcional)</label>
                             <input
                               type="file"
                               accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
@@ -4313,6 +4325,17 @@ function AtenderTareaModal({
                               className={`w-full text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
                             />
                           </div>
+                          <div>
+                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Nota para Diseño (opcional)</label>
+                            <textarea
+                              rows={2}
+                              value={f.nota}
+                              onChange={(e) => updateReenvio(pid, { nota: e.target.value })}
+                              placeholder="Ej. Ya actualicé los artes en el link del cliente, favor de revisar de nuevo"
+                              disabled={reenvioGuardando}
+                              className={`w-full text-xs rounded border px-2 py-1.5 resize-none ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
+                            />
+                          </div>
                           {f.error && (
                             <div className={`text-[11px] rounded px-2 py-1.5 ${isDark ? 'bg-red-500/15 text-red-200' : 'bg-red-50 text-red-700'}`}>
                               {f.error}
@@ -4332,7 +4355,6 @@ function AtenderTareaModal({
               {reenvioForms.size > 0 && (() => {
                 const openCount = reenvioForms.size;
                 const listos = Array.from(reenvioForms.values()).filter(f => f.archivoUrl || f.enlace.trim()).length;
-                const todosListos = listos === openCount;
                 return (
                   <div className={`mt-2 rounded-lg p-2.5 flex flex-col gap-2 border ${isDark ? 'bg-zinc-900/50 border-fuchsia-500/40' : 'bg-white border-fuchsia-300'}`}>
                     {reenvioMasivoError && (
@@ -4342,12 +4364,12 @@ function AtenderTareaModal({
                     )}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className={`text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link cargado.
+                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link nuevo. Los demás se reenvían con el arte actual.
                       </div>
                       <button
                         type="button"
                         onClick={confirmarReenvioMasivo}
-                        disabled={reenvioGuardando || !todosListos}
+                        disabled={reenvioGuardando}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors disabled:opacity-50 ${isDark ? 'bg-fuchsia-500/30 text-fuchsia-100 hover:bg-fuchsia-500/40' : 'bg-fuchsia-500 text-white hover:bg-fuchsia-600'}`}
                       >
                         {reenvioGuardando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
@@ -4374,7 +4396,6 @@ function AtenderTareaModal({
               {reenvioForms.size > 0 && (() => {
                 const openCount = reenvioForms.size;
                 const listos = Array.from(reenvioForms.values()).filter(f => f.archivoUrl || f.enlace.trim()).length;
-                const todosListos = listos === openCount;
                 return (
                   <div className={`rounded-lg p-2.5 flex flex-col gap-2 border ${isDark ? 'bg-zinc-900/50 border-fuchsia-500/40' : 'bg-white border-fuchsia-300'}`}>
                     {reenvioMasivoError && (
@@ -4384,12 +4405,12 @@ function AtenderTareaModal({
                     )}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className={`text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link cargado.
+                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link nuevo. Los demás se reenvían con el arte actual.
                       </div>
                       <button
                         type="button"
                         onClick={confirmarReenvioMasivo}
-                        disabled={reenvioGuardando || !todosListos}
+                        disabled={reenvioGuardando}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors disabled:opacity-50 ${isDark ? 'bg-fuchsia-500/30 text-fuchsia-100 hover:bg-fuchsia-500/40' : 'bg-fuchsia-500 text-white hover:bg-fuchsia-600'}`}
                       >
                         {reenvioGuardando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
