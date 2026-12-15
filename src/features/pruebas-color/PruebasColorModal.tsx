@@ -3236,9 +3236,12 @@ function AtenderTareaModal({
   // corregirlos todos antes de habilitar el botón masivo (no se permite
   // enviar parcial — debe corregir las N pruebas para crear UNA sola
   // tarea Revisión de artes nueva). NO abrir si la tarea ya está cerrada.
+  // Jos 2026-12-15: también con UN solo arte: el form (archivo, link, nota)
+  // viene abierto de una vez en lugar de tener que dar clic en
+  // "Subir nueva versión".
   useEffect(() => {
     if (!avisoRechazo) return;
-    if (avisoRechazo.artes.length <= 1) return;
+    if (avisoRechazo.artes.length === 0) return;
     if (tareaYaCerrada) return;
     setReenvioForms(prev => {
       let next = prev;
