@@ -105,6 +105,9 @@ export interface PruebaColorCarpeta {
   pruebas: Array<{
     id: number;
     archivo: string;
+    // Aylin/IMU 2026-12-15: prueba "enlace" (carpeta mandada solo con el
+    // enlace del cliente) trae archivo vacío y el link aquí.
+    enlace_externo?: string | null;
     nombre_arte: string | null;
     estatus: string;
     version: number;
@@ -324,7 +327,7 @@ export const pruebasColorService = {
   // Reenviar una prueba rechazada — edita en sitio sobre la misma prueba
   // (archivo, nombre_arte, notas) y la vuelve a 'revision_artes'. Jos
   // 2026-10-12. El back crea nueva tarea de Revisión para los reviewers.
-  async reenviar(pruebaId: number, payload: { archivo: string; archivo_data?: string | null; enlace_externo?: string | null; nombre_arte?: string; notas?: string }): Promise<PruebaColor> {
+  async reenviar(pruebaId: number, payload: { archivo: string; archivo_data?: string | null; enlace_externo?: string | null; nombre_arte?: string; notas?: string; nota_correccion?: string }): Promise<PruebaColor> {
     try {
       const { data } = await api.post(`/pruebas-color/${pruebaId}/reenviar`, payload);
       if (!data.success) throw new Error(data.error || 'Error al reenviar prueba');
@@ -344,6 +347,8 @@ export const pruebasColorService = {
       enlace_externo?: string | null;
       nombre_arte?: string;
       notas?: string;
+      // Jos 2026-12-15: nota de la corrección para Diseño (opcional).
+      nota_correccion?: string;
     }>;
   }): Promise<{ pruebas: PruebaColor[]; tareaId: number | null }> {
     try {

@@ -229,6 +229,37 @@ const getImageUrl = (url: string | undefined | null): string | null => {
   return `${STATIC_URL}/${url}`;
 };
 
+// Jos 2026-12-15: artes que son un ENLACE y no un archivo (p.ej. solicitud de
+// Revisión Anticipada mandada solo con el link del cliente: Drive, WeTransfer,
+// una página, etc.). Se detectan por host conocido o porque la URL no termina
+// en extensión de archivo; en ese caso el gestor los pinta como tarjeta de
+// enlace en vez de imagen rota.
+const HOSTS_ENLACE = /(^|\.)(drive\.google\.com|docs\.google\.com|dropbox\.com|wetransfer\.com|we\.tl|1drv\.ms|onedrive\.live\.com|sharepoint\.com|figma\.com|canva\.com)$/i;
+const esEnlaceHostConocido = (src?: string | null): boolean => {
+  if (typeof src !== 'string' || !/^https?:\/\//i.test(src.trim())) return false;
+  try {
+    const u = new URL(src.trim());
+    // drive.google.com/uc?... sí es imagen embebible; las carpetas ya tienen su icono.
+    if (/\/uc\b/.test(u.pathname) || /\/drive\/folders\//.test(u.pathname)) return false;
+    return HOSTS_ENLACE.test(u.hostname);
+  } catch { return false; }
+};
+const esArteEnlace = (src?: string | null): boolean => {
+  if (typeof src !== 'string' || !/^https?:\/\//i.test(src.trim())) return false;
+  if (esEnlaceHostConocido(src)) return true;
+  try {
+    const u = new URL(src.trim());
+    if (/\/drive\/folders\//.test(u.pathname)) return false;
+    const last = u.pathname.split('/').pop() || '';
+    // Sin extensión de archivo => es una página/enlace, no un archivo subido.
+    return !/\.[a-z0-9]{2,5}$/i.test(last);
+  } catch { return false; }
+};
+const esEnlaceAbrible = (src: string): boolean => /drive\.google\.com\/drive\/folders\//.test(src) || esArteEnlace(src);
+const hostDeEnlace = (src: string): string => {
+  try { return new URL(src).hostname.replace(/^www\./, ''); } catch { return src; }
+};
+
 // Miniatura de arte: aplica getImageUrl, evita bloqueos por Referer y muestra
 // placeholder cuando la imagen no carga (en vez del icono roto del navegador).
 function ArteImg({
@@ -266,6 +297,34 @@ function ArteImg({
     );
   }
   const resolved = getImageUrl(src);
+  // Jos 2026-12-15: arte tipo enlace (ver esArteEnlace): tarjeta con dominio y
+  // botón "Abrir enlace". El clic en el resto de la tarjeta sigue burbujeando
+  // al padre (seleccionar en biblioteca, abrir galería, etc.). Los enlaces
+  // genéricos sin extensión primero se intentan como imagen y solo si fallan
+  // se pintan como enlace.
+  if (esEnlaceHostConocido(src) || (errored && esArteEnlace(src))) {
+    const href = (src || '').trim();
+    return (
+      <div
+        className={`${className || ''} w-full h-full min-h-full flex flex-col items-center justify-center gap-0.5 overflow-hidden bg-zinc-800/60 text-cyan-300 px-1 text-center`}
+        aria-label={alt || 'Enlace'}
+        onClick={onClick}
+        title={title || href}
+      >
+        <ExternalLink className="w-1/3 h-1/3 max-w-10 max-h-10 min-w-4 min-h-4 shrink-0" />
+        <span className="text-[10px] leading-tight max-w-full truncate">{hostDeEnlace(href)}</span>
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-[10px] leading-tight underline hover:text-cyan-200"
+        >
+          Abrir enlace
+        </a>
+      </div>
+    );
+  }
   if (!resolved || errored) {
     return (
       <div
@@ -1266,7 +1325,7 @@ function DigitalGalleryModal({
                     alt={`Imagen ${currentIndex + 1}`}
                     className="max-w-full max-h-full object-contain cursor-pointer"
                     onClick={
-                      currentImage?.archivo && /drive\.google\.com\/drive\/folders\//.test(currentImage.archivo)
+                      currentImage?.archivo && esEnlaceAbrible(currentImage.archivo)
                         ? () => window.open(currentImage.archivo, '_blank', 'noopener,noreferrer')
                         : undefined
                     }
@@ -1316,6 +1375,13 @@ function DigitalGalleryModal({
                       </div>
                     );
                   })()}
+                  {/* Jos 2026-12-15: arte tipo enlace: mostrar el link completo. */}
+                  {currentImage?.archivo && esArteEnlace(currentImage.archivo) && (
+                    <div>
+                      <p className="text-xs font-medium text-cyan-300 mb-1">Enlace:</p>
+                      <a href={currentImage.archivo} target="_blank" rel="noreferrer" className="text-sm text-cyan-300 underline break-all">{currentImage.archivo}</a>
+                    </div>
+                  )}
                   {(currentImage as any)?.nota && (
                     <div>
                       <p className="text-xs font-medium text-cyan-300 mb-1">Nota:</p>
@@ -1470,7 +1536,7 @@ function TradicionalGalleryModal({
                   alt={`Arte ${currentIndex + 1}`}
                   className="max-w-full max-h-[400px] object-contain cursor-pointer"
                   onClick={
-                    currentImage?.archivo && /drive\.google\.com\/drive\/folders\//.test(currentImage.archivo)
+                    currentImage?.archivo && esEnlaceAbrible(currentImage.archivo)
                       ? () => window.open(currentImage.archivo, '_blank', 'noopener,noreferrer')
                       : undefined
                   }
@@ -1520,6 +1586,13 @@ function TradicionalGalleryModal({
                       </div>
                     );
                   })()}
+                  {/* Jos 2026-12-15: arte tipo enlace: mostrar el link completo. */}
+                  {currentImage?.archivo && esArteEnlace(currentImage.archivo) && (
+                    <div>
+                      <p className="text-xs font-medium text-orange-300 mb-1">Enlace:</p>
+                      <a href={currentImage.archivo} target="_blank" rel="noreferrer" className="text-sm text-cyan-300 underline break-all">{currentImage.archivo}</a>
+                    </div>
+                  )}
                   {currentImage?.nota && (
                     <div>
                       <p className="text-xs font-medium text-orange-300 mb-1">Nota:</p>

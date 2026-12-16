@@ -1147,15 +1147,20 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       // Jos 2026-12-01 (Fase 3): resumen del total de artes
                       // que se van a mandar (suma por todas las carpetas).
                       let artesTotal = 0;
+                      // Aylin/IMU 2026-12-15 (vía Jos): carpetas que van solo
+                      // con el enlace del cliente, sin artes.
+                      let soloEnlace = 0;
                       for (const c of Object.values(carpetasForm)) {
+                        let conArte = false;
                         for (const a of c.artes) {
-                          if (a.url) artesTotal++;
+                          if (a.url) { artesTotal++; conArte = true; }
                         }
+                        if (!conArte && c.enlaceCliente.trim()) soloEnlace++;
                       }
                       if (artesTotal === 0 && carpetasAgrupadas.length === 0) return null;
                       return (
                         <p className={`mt-2 text-[11px] ${isDark ? 'text-amber-300/80' : 'text-amber-700'}`}>
-                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total.
+                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total{soloEnlace > 0 ? ` (${soloEnlace} solo con enlace del cliente)` : ''}.
                         </p>
                       );
                     })()}
@@ -1213,13 +1218,13 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                               placeholder="Link del cliente (Drive, WeTransfer, etc.)"
                             />
                             <p className={`text-[10px] mt-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                              Visible solo en revisión y correcciones. No se propaga a impresión/recepción.
+                              Visible solo en revisión y correcciones. No se propaga a impresión/recepción. Si aún no tienes los artes, puedes mandar la solicitud solo con este enlace.
                             </p>
                           </div>
 
                           <div>
                             <div className="flex items-center justify-between mb-1.5">
-                              <label className={labelCls}>Arte(s) *</label>
+                              <label className={labelCls}>Arte(s){carpeta.enlaceCliente.trim() ? ' (opcional, ya hay enlace del cliente)' : ' *'}</label>
                               {carpeta.artes.length > 1 && (
                                 <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
                                   {carpeta.artes.length} artes
@@ -1356,8 +1361,11 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                           }
                           artesOk.push({ archivo: s.url, nombre_arte: nombre });
                         }
-                        if (artesOk.length === 0) {
-                          setError(`Carpeta ${g.articulo}: sube al menos un archivo`);
+                        // Aylin/IMU 2026-12-15 (vía Jos): se puede mandar la
+                        // solicitud solo con el enlace del cliente cuando aún
+                        // no tienen los artes. El back crea una prueba "enlace".
+                        if (artesOk.length === 0 && !enlace) {
+                          setError(`Carpeta ${g.articulo}: sube al menos un arte o pon el enlace del cliente`);
                           return;
                         }
                         carpetasPayload.push({
@@ -1387,7 +1395,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       createMutation.isPending ||
                       subiendoAlguno ||
                       carpetasAgrupadas.length === 0 ||
-                      !Object.values(carpetasForm).some(c => c.artes.some(a => a.url && a.nombreArte.trim()))
+                      !Object.values(carpetasForm).some(c => c.enlaceCliente.trim() || c.artes.some(a => a.url && a.nombreArte.trim()))
                     }
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-fuchsia-600 hover:bg-fuchsia-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -2280,8 +2288,18 @@ function TareasAsociadasSection({
       const ids = Array.isArray(c.pruebaColorIds)
         ? (c.pruebaColorIds as unknown[]).map(v => Number(v)).filter(n => Number.isFinite(n) && n > 0)
         : null;
-      if (!ids || ids.length <= 1) return null;
-      return { ids, propuestaId: Number(c.propuestaId) || prueba.propuesta_id };
+      // Jos 2026-12-15: las tareas del modelo de carpetas (esMultiCarpeta)
+      // abren SIEMPRE en el modal batch aunque traigan un solo arte: es el
+      // que pinta enlace cliente/interno por artículo, el "Link" de un arte
+      // sin archivo y la nota de la corrección. Con 1 arte caía al modal
+      // individual y Diseño no veía ni el enlace del cliente.
+      const esCarpetas = !!c.esMultiCarpeta || prueba.carpeta_id != null;
+      const idSingular = Number(c.pruebaColorId);
+      const idsFinal: number[] | null = ids && ids.length > 0
+        ? ids
+        : (esCarpetas && Number.isFinite(idSingular) && idSingular > 0 ? [idSingular] : null);
+      if (!idsFinal || (idsFinal.length <= 1 && !esCarpetas)) return null;
+      return { ids: idsFinal, propuestaId: Number(c.propuestaId) || prueba.propuesta_id };
     } catch { return null; }
   }, [tareaAbierta, prueba.propuesta_id]);
 
@@ -2844,6 +2862,8 @@ function AtenderTareaModal({
     archivoUrl: string | null;
     archivoNombre: string;
     enlace: string;
+    // Jos 2026-12-15: nota para Diseño; viaja a la nueva tarea de Revisión.
+    nota: string;
     subiendo: boolean;
     error: string | null;
   };
@@ -2860,6 +2880,7 @@ function AtenderTareaModal({
         archivoUrl: null,
         archivoNombre: '',
         enlace: '',
+        nota: '',
         subiendo: false,
         error: null,
       });
@@ -2896,15 +2917,15 @@ function AtenderTareaModal({
   const enviarUnReenvio = async (pruebaId: number): Promise<boolean> => {
     const form = reenvioForms.get(pruebaId);
     if (!form) return false;
-    if (!form.archivoUrl && !form.enlace.trim()) {
-      updateReenvio(pruebaId, { error: 'Debes subir un archivo o pegar un link del arte.' });
-      return false;
-    }
+    // Jos 2026-12-15: ya no es obligatorio subir archivo o link; si no viene
+    // nada, el back reenvía el arte actual (p.ej. el link del cliente ya
+    // actualizado) y la nota le llega a Diseño en la tarea de Revisión.
     try {
       await pruebasColorService.reenviar(pruebaId, {
         archivo: form.archivoUrl || '',
         enlace_externo: form.enlace.trim() || null,
         nombre_arte: form.nombre.trim() || form.nombreOriginal,
+        nota_correccion: form.nota.trim() || undefined,
       });
       return true;
     } catch (e) {
@@ -2934,11 +2955,7 @@ function AtenderTareaModal({
   const confirmarReenvioMasivo = async () => {
     setReenvioMasivoError(null);
     const entries = Array.from(reenvioForms.entries());
-    const faltantes = entries.filter(([, f]) => !f.archivoUrl && !f.enlace.trim()).map(([id]) => id);
-    if (faltantes.length > 0) {
-      setReenvioMasivoError(`Faltan archivos o links en ${faltantes.length} arte${faltantes.length === 1 ? '' : 's'}. Debes corregir TODOS antes de enviar.`);
-      return;
-    }
+    // Jos 2026-12-15: archivo/link opcionales (ver enviarUnReenvio).
     setReenvioGuardando(true);
     try {
       await pruebasColorService.reenviarBatch({
@@ -2947,6 +2964,7 @@ function AtenderTareaModal({
           archivo: f.archivoUrl || '',
           enlace_externo: f.enlace.trim() || null,
           nombre_arte: f.nombre.trim() || f.nombreOriginal,
+          nota_correccion: f.nota.trim() || undefined,
         })),
       });
       queryClient.invalidateQueries({ queryKey: ['pruebas-color'] });
@@ -2976,7 +2994,7 @@ function AtenderTareaModal({
     enlaceCliente: string | null;
     enlaceInterno: string | null;
   };
-  const carpetasInfo = useMemo((): CarpetaInfo[] => {
+  const carpetasInfoContenido = useMemo((): CarpetaInfo[] => {
     if (!tarea.contenido) return [];
     try {
       const c = JSON.parse(tarea.contenido) as {
@@ -3013,6 +3031,23 @@ function AtenderTareaModal({
       return [];
     } catch { return []; }
   }, [tarea.contenido]);
+  // Jos 2026-12-15: una Corrección de UN arte del modelo de carpetas no traía
+  // la carpeta en contenido (el back ya la manda; esto cubre tareas viejas).
+  // Se resuelve con el listado de carpetas de la propuesta.
+  const necesitaCarpetaFallback = tarea.tipo === 'Corrección' && carpetasInfoContenido.length === 0 && prueba.carpeta_id != null;
+  const carpetasFallbackQuery = useQuery({
+    queryKey: ['pruebas-color', 'carpetas', 'propuesta', prueba.propuesta_id, 'fallback-correccion'],
+    queryFn: () => pruebasColorService.listarCarpetas({ propuesta_id: prueba.propuesta_id }),
+    enabled: necesitaCarpetaFallback,
+    staleTime: 10 * 1000,
+  });
+  const carpetasInfo = useMemo((): CarpetaInfo[] => {
+    if (carpetasInfoContenido.length > 0 || !necesitaCarpetaFallback) return carpetasInfoContenido;
+    const ids = new Set<number>([prueba, ...(pruebasHermanas || [])].map(p => p.carpeta_id).filter((x): x is number => typeof x === 'number'));
+    return (carpetasFallbackQuery.data || [])
+      .filter(c => ids.has(c.id))
+      .map(c => ({ id: c.id, nombre: c.nombre_articulo, enlaceCliente: c.enlace_cliente, enlaceInterno: c.enlace_interno }));
+  }, [carpetasInfoContenido, necesitaCarpetaFallback, carpetasFallbackQuery.data, prueba, pruebasHermanas]);
   // Alias singular para los sitios del render que esperan una sola carpeta.
   const carpetaInfo = carpetasInfo.length > 0 ? carpetasInfo[0] : null;
   // Jos 2026-12-01: en Impresion/Recepcion NO mostrar enlace cliente (queda
@@ -3144,6 +3179,7 @@ function AtenderTareaModal({
         version?: number;
         requiereNuevaVersion?: boolean;
         esBatch?: boolean;
+        carpetaId?: number | null;
         motivoRechazo?: string;
         archivoAdjunto?: string;
         enlaceAdjunto?: string;
@@ -3186,14 +3222,17 @@ function AtenderTareaModal({
           nombreArte: null,
           scId: c.scId ?? null,
           arte: null,
-          carpetaId: null,
+          // Jos 2026-12-15: la Corrección de UN arte del modelo de carpetas
+          // también va dentro de su acordeón (enlaces cliente/interno).
+          carpetaId: (typeof c.carpetaId === 'number' ? c.carpetaId : null)
+            ?? (c.pruebaColorId === prueba.id ? (prueba.carpeta_id ?? null) : null),
           motivo: c.motivoRechazo || '',
           archivoAdjunto: c.archivoAdjunto || null,
           enlaceAdjunto: c.enlaceAdjunto || null,
         }],
       };
     } catch { return null; }
-  }, [tarea.tipo, tarea.contenido]);
+  }, [tarea.tipo, tarea.contenido, prueba.id, prueba.carpeta_id]);
   // Jos 2026-11-27: al abrir una tarea Corrección batch (N>1 artes),
   // auto-abrimos el form de TODOS los artes para forzar al asesor a
   // corregirlos todos antes de habilitar el botón masivo (no se permite
@@ -3214,6 +3253,7 @@ function AtenderTareaModal({
             archivoUrl: null,
             archivoNombre: '',
             enlace: '',
+            nota: '',
             subiendo: false,
             error: null,
           });
@@ -3580,6 +3620,24 @@ function AtenderTareaModal({
                 <Search className="h-3 w-3" /> Ver arte
               </button>
             )}
+                          {/* Jos 2026-12-15: arte sin archivo (solicitud mandada solo con
+                              el enlace del cliente): mostrar el link para poder abrirlo. */}
+                          {!arte.arte && (() => {
+                            const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === arte.pruebaColorId);
+                            const link = pr?.enlace_externo || null;
+                            if (!link) return null;
+                            return (
+                              <a
+                                href={link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10' : 'border-cyan-300 text-cyan-700 hover:bg-cyan-50'}`}
+                                title={link}
+                              >
+                                <ExternalLink className="h-3 w-3" /> Link del arte
+                              </a>
+                            );
+                          })()}
           </div>
         </div>
       </div>
@@ -3651,9 +3709,40 @@ function AtenderTareaModal({
                 <Search className="h-3 w-3" /> Ver arte
               </button>
             )}
+                          {/* Jos 2026-12-15: arte sin archivo (solicitud mandada solo con
+                              el enlace del cliente): mostrar el link para poder abrirlo. */}
+                          {!arte.arte && (() => {
+                            const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === arte.pruebaColorId);
+                            const link = pr?.enlace_externo || null;
+                            if (!link) return null;
+                            return (
+                              <a
+                                href={link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10' : 'border-cyan-300 text-cyan-700 hover:bg-cyan-50'}`}
+                                title={link}
+                              >
+                                <ExternalLink className="h-3 w-3" /> Link del arte
+                              </a>
+                            );
+                          })()}
           </div>
         </div>
       </div>
+      {/* Jos 2026-12-15: notas del arte (las de la solicitud y las de
+          correcciones anteriores) también se ven en la Corrección. */}
+      {(() => {
+        const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === arte.pruebaColorId);
+        const notasArte = (pr?.notas || '').trim();
+        if (!notasArte) return null;
+        return (
+          <div>
+            <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Notas del arte</div>
+            <div className={`text-[11px] whitespace-pre-wrap ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>{notasArte}</div>
+          </div>
+        );
+      })()}
       {arte.motivo && (
         <div>
           <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-red-300' : 'text-red-700'}`}>Motivo del rechazo</div>
@@ -3682,7 +3771,7 @@ function AtenderTareaModal({
           onClick={() => openReenvio(arte.pruebaColorId!, arte.nombreArte || '')}
           className={`mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
         >
-          <Upload className="h-3.5 w-3.5" /> Subir nueva versión
+          <Upload className="h-3.5 w-3.5" /> Realizar corrección
         </button>
       )}
       {arte.pruebaColorId && reenvioForms.has(arte.pruebaColorId) && (() => {
@@ -3715,7 +3804,7 @@ function AtenderTareaModal({
               />
             </div>
             <div>
-              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo (JPG/PNG/MP4)</label>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo nuevo (JPG/PNG/MP4, opcional)</label>
               <input
                 type="file"
                 accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
@@ -3746,6 +3835,17 @@ function AtenderTareaModal({
                 placeholder="https://..."
                 disabled={reenvioGuardando}
                 className={`w-full text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
+              />
+            </div>
+            <div>
+              <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Nota para Diseño (opcional)</label>
+              <textarea
+                rows={2}
+                value={f.nota}
+                onChange={(e) => updateReenvio(pid, { nota: e.target.value })}
+                placeholder="Ej. Ya actualicé los artes en el link del cliente, favor de revisar de nuevo"
+                disabled={reenvioGuardando}
+                className={`w-full text-xs rounded border px-2 py-1.5 resize-none ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
               />
             </div>
             {f.error && (
@@ -4097,6 +4197,24 @@ function AtenderTareaModal({
                               <Search className="h-3 w-3" /> Ver arte
                             </button>
                           )}
+                          {/* Jos 2026-12-15: arte sin archivo (solicitud mandada solo con
+                              el enlace del cliente): mostrar el link para poder abrirlo. */}
+                          {!arte.arte && (() => {
+                            const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === arte.pruebaColorId);
+                            const link = pr?.enlace_externo || null;
+                            if (!link) return null;
+                            return (
+                              <a
+                                href={link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10' : 'border-cyan-300 text-cyan-700 hover:bg-cyan-50'}`}
+                                title={link}
+                              >
+                                <ExternalLink className="h-3 w-3" /> Link del arte
+                              </a>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -4205,9 +4323,40 @@ function AtenderTareaModal({
                               <Search className="h-3 w-3" /> Ver arte
                             </button>
                           )}
+                          {/* Jos 2026-12-15: arte sin archivo (solicitud mandada solo con
+                              el enlace del cliente): mostrar el link para poder abrirlo. */}
+                          {!arte.arte && (() => {
+                            const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === arte.pruebaColorId);
+                            const link = pr?.enlace_externo || null;
+                            if (!link) return null;
+                            return (
+                              <a
+                                href={link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border transition-colors ${isDark ? 'border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10' : 'border-cyan-300 text-cyan-700 hover:bg-cyan-50'}`}
+                                title={link}
+                              >
+                                <ExternalLink className="h-3 w-3" /> Link del arte
+                              </a>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
+                    {/* Jos 2026-12-15: notas del arte (las de la solicitud y las de
+                        correcciones anteriores) también se ven en la Corrección. */}
+                    {(() => {
+                      const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === arte.pruebaColorId);
+                      const notasArte = (pr?.notas || '').trim();
+                      if (!notasArte) return null;
+                      return (
+                        <div>
+                          <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Notas del arte</div>
+                          <div className={`text-[11px] whitespace-pre-wrap ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>{notasArte}</div>
+                        </div>
+                      );
+                    })()}
                     {arte.motivo && (
                       <div>
                         <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-red-300' : 'text-red-700'}`}>Motivo del rechazo</div>
@@ -4238,7 +4387,7 @@ function AtenderTareaModal({
                         onClick={() => openReenvio(arte.pruebaColorId!, arte.nombreArte || '')}
                         className={`mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'}`}
                       >
-                        <Upload className="h-3.5 w-3.5" /> Subir nueva versión
+                        <Upload className="h-3.5 w-3.5" /> Realizar corrección
                       </button>
                     )}
                     {/* Form inline de reenvío POR ARTE — nombre + archivo + link.
@@ -4274,7 +4423,7 @@ function AtenderTareaModal({
                             />
                           </div>
                           <div>
-                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo (JPG/PNG/MP4)</label>
+                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Archivo nuevo (JPG/PNG/MP4, opcional)</label>
                             <input
                               type="file"
                               accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
@@ -4307,6 +4456,17 @@ function AtenderTareaModal({
                               className={`w-full text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
                             />
                           </div>
+                          <div>
+                            <label className={`block text-[11px] font-medium mb-1 ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>Nota para Diseño (opcional)</label>
+                            <textarea
+                              rows={2}
+                              value={f.nota}
+                              onChange={(e) => updateReenvio(pid, { nota: e.target.value })}
+                              placeholder="Ej. Ya actualicé los artes en el link del cliente, favor de revisar de nuevo"
+                              disabled={reenvioGuardando}
+                              className={`w-full text-xs rounded border px-2 py-1.5 resize-none ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100' : 'bg-white border-gray-300 text-gray-900'}`}
+                            />
+                          </div>
                           {f.error && (
                             <div className={`text-[11px] rounded px-2 py-1.5 ${isDark ? 'bg-red-500/15 text-red-200' : 'bg-red-50 text-red-700'}`}>
                               {f.error}
@@ -4326,7 +4486,6 @@ function AtenderTareaModal({
               {reenvioForms.size > 0 && (() => {
                 const openCount = reenvioForms.size;
                 const listos = Array.from(reenvioForms.values()).filter(f => f.archivoUrl || f.enlace.trim()).length;
-                const todosListos = listos === openCount;
                 return (
                   <div className={`mt-2 rounded-lg p-2.5 flex flex-col gap-2 border ${isDark ? 'bg-zinc-900/50 border-fuchsia-500/40' : 'bg-white border-fuchsia-300'}`}>
                     {reenvioMasivoError && (
@@ -4336,12 +4495,12 @@ function AtenderTareaModal({
                     )}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className={`text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link cargado.
+                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link nuevo. Los demás se reenvían con el arte actual.
                       </div>
                       <button
                         type="button"
                         onClick={confirmarReenvioMasivo}
-                        disabled={reenvioGuardando || !todosListos}
+                        disabled={reenvioGuardando}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors disabled:opacity-50 ${isDark ? 'bg-fuchsia-500/30 text-fuchsia-100 hover:bg-fuchsia-500/40' : 'bg-fuchsia-500 text-white hover:bg-fuchsia-600'}`}
                       >
                         {reenvioGuardando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
@@ -4368,7 +4527,6 @@ function AtenderTareaModal({
               {reenvioForms.size > 0 && (() => {
                 const openCount = reenvioForms.size;
                 const listos = Array.from(reenvioForms.values()).filter(f => f.archivoUrl || f.enlace.trim()).length;
-                const todosListos = listos === openCount;
                 return (
                   <div className={`rounded-lg p-2.5 flex flex-col gap-2 border ${isDark ? 'bg-zinc-900/50 border-fuchsia-500/40' : 'bg-white border-fuchsia-300'}`}>
                     {reenvioMasivoError && (
@@ -4378,12 +4536,12 @@ function AtenderTareaModal({
                     )}
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className={`text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link cargado.
+                        {listos} / {openCount} arte{openCount === 1 ? '' : 's'} con archivo o link nuevo. Los demás se reenvían con el arte actual.
                       </div>
                       <button
                         type="button"
                         onClick={confirmarReenvioMasivo}
-                        disabled={reenvioGuardando || !todosListos}
+                        disabled={reenvioGuardando}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors disabled:opacity-50 ${isDark ? 'bg-fuchsia-500/30 text-fuchsia-100 hover:bg-fuchsia-500/40' : 'bg-fuchsia-500 text-white hover:bg-fuchsia-600'}`}
                       >
                         {reenvioGuardando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
@@ -4464,8 +4622,12 @@ function AtenderTareaModal({
           )}
 
           {/* Enlace externo adjunto a la prueba (Drive, Dropbox, etc.) —
-              Jos 2026-10-12: puede venir junto con archivo o en lugar de el. */}
-          {prueba.enlace_externo && (
+              Jos 2026-10-12: puede venir junto con archivo o en lugar de el.
+              Jos 2026-12-15: en el modelo de carpetas el enlace ya sale por
+              artículo (CLIENTE/INTERNO arriba) y la prueba "Enlace del
+              cliente" lo repetía aquí abajo; solo se muestra para pruebas
+              legacy sin carpeta. */}
+          {prueba.enlace_externo && prueba.carpeta_id == null && (
             <div>
               <div className={`flex items-center gap-1.5 text-[10px] uppercase tracking-wide font-semibold mb-1 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
                 <ExternalLink className="h-3 w-3" /> Link externo del arte
@@ -6584,9 +6746,25 @@ function AtenderRevisionBatchModal({
     staleTime: 10 * 1000,
   });
   const carpetas = carpetasQuery.data || [];
+  // Jos 2026-12-15: nota que escribió el asesor al reenviar desde Corrección
+  // (contenido.notaCorreccion). Diseño debe verla al revisar.
+  const notaCorreccion = useMemo((): string | null => {
+    try {
+      if (!tarea.contenido) return null;
+      const c = JSON.parse(tarea.contenido);
+      const n = typeof c?.notaCorreccion === 'string' ? c.notaCorreccion.trim() : '';
+      return n || null;
+    } catch { return null; }
+  }, [tarea.contenido]);
 
   // Tab activo de carpeta. null = "Todas" (ve todos los artes planos).
   const [activeCarpetaId, setActiveCarpetaId] = useState<number | null>(null);
+  // Jos 2026-12-15: con UNA sola carpeta se abre directo en ella para que el
+  // enlace del cliente se vea sin tener que dar clic en la pestaña.
+  useEffect(() => {
+    if (esMultiCarpeta && carpetas.length === 1 && activeCarpetaId == null) setActiveCarpetaId(carpetas[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esMultiCarpeta, carpetas.length]);
   // Filtro visible según la carpeta activa.
   const pruebas = useMemo(() => {
     if (!esMultiCarpeta || activeCarpetaId == null) return pruebasAll;
@@ -6936,6 +7114,12 @@ function AtenderRevisionBatchModal({
               Esta tarea ya está <span className="font-semibold">{tarea.estatus}</span>. Modo solo lectura — las resoluciones de los artes ya fueron aplicadas en su momento; cualquier cambio posterior se maneja en la tarea nueva (Corrección o Seguimiento) que apareció al cerrarla.
             </div>
           )}
+          {notaCorreccion && (
+            <div className={`rounded-lg border px-3 py-2 text-xs ${isDark ? 'bg-amber-500/10 border-amber-500/40 text-amber-100' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+              <div className={`text-[10px] uppercase tracking-wide font-semibold mb-0.5 ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>Nota de la corrección</div>
+              <div className="whitespace-pre-wrap">{notaCorreccion}</div>
+            </div>
+          )}
           {cara && !esMultiCarpeta && (
             <div className={`rounded-lg border px-3 py-2 flex items-center gap-2 flex-wrap text-xs ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
               <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${isDark ? 'bg-fuchsia-500/20 text-fuchsia-200' : 'bg-fuchsia-100 text-fuchsia-700'}`}>
@@ -7009,6 +7193,23 @@ function AtenderRevisionBatchModal({
                   );
                 })}
               </div>
+              {/* Jos 2026-12-15: en "Todas" también se ven los enlaces del
+                  cliente de cada artículo, sin entrar a cada pestaña. */}
+              {activeCarpetaId == null && carpetas.length > 1 && (
+                <div className={`rounded-lg border p-3 space-y-1 text-[11px] ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
+                  <div className={`text-[10px] uppercase tracking-wide font-semibold ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Enlaces del cliente</div>
+                  {carpetas.map(c => (
+                    <div key={c.id} className="flex items-center gap-2 flex-wrap">
+                      <span className={`font-semibold ${isDark ? 'text-fuchsia-100' : 'text-fuchsia-900'}`}>{c.nombre_articulo}:</span>
+                      {c.enlace_cliente ? (
+                        <a href={c.enlace_cliente} target="_blank" rel="noreferrer" className={`underline truncate max-w-[420px] ${isDark ? 'text-cyan-300' : 'text-cyan-700'}`} title={c.enlace_cliente}>{c.enlace_cliente}</a>
+                      ) : (
+                        <span className={`italic ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>(sin enlace del cliente)</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               {/* Enlace cliente + enlace interno de la carpeta activa */}
               {carpetaActiva && (
                 <div className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/30' : 'bg-fuchsia-50/60 border-fuchsia-200'}`}>
