@@ -2,6 +2,10 @@ import { useMemo, useState } from 'react';
 import { Plane, Monitor, Search, Image as ImageIcon, X, ExternalLink, Clock, Users, ChevronDown, ChevronRight, Calendar, FileSpreadsheet } from 'lucide-react';
 import type { InventarioReservado } from '../../services/propuestas.service';
 import { udcFichaImg, udcFichaDe } from '../../lib/udc';
+
+// Circuito (solicitudCaras) al que pertenece la pantalla reservada.
+const circuitoKey = (it: InventarioReservado): string =>
+  it.solicitud_caras_id != null ? `sc-${it.solicitud_caras_id}` : `art-${it.articulo || ''}`;
 import { horarioLabel } from '../../lib/periodos';
 
 // Tarifa bruta unitaria (misma lógica que la vista de compartir): tarifa sin
@@ -125,6 +129,7 @@ export function UdcReservadosTable({ items, isDark, tipoPeriodo }: { items: Inve
           'Duración (seg)': f?.duracion ?? '',
           'Ficha técnica': img ? `${window.location.origin}${img}` : '',
           Tipo: esBonif ? 'Bonificación' : 'Renta',
+          Circuito: it.articulo || '',
           Periodo: periodoLabel(it, tipoPeriodo),
           Horario: horarioLabel((it as any).hora_inicio, (it as any).hora_fin),
           Tarifa: tarifaBruta(it),
@@ -239,7 +244,30 @@ export function UdcReservadosTable({ items, isDark, tipoPeriodo }: { items: Inve
                     </div>
                   </td>
                 </tr>
-                {abierto && rows.map((it, i) => {
+                {abierto && (() => {
+                  // Sub-agrupar por circuito (un circuito = una solicitudCara).
+                  const porCircuito = new Map<string, InventarioReservado[]>();
+                  rows.forEach(it => {
+                    const k = circuitoKey(it);
+                    if (!porCircuito.has(k)) porCircuito.set(k, []);
+                    porCircuito.get(k)!.push(it);
+                  });
+                  return Array.from(porCircuito.entries()).map(([ck, cRows]) => {
+                  const cCaras = cRows.reduce((s, it) => s + (Number(it.caras_totales) || 0), 0);
+                  const cTotal = cRows.reduce((s, it) => s + tarifaBruta(it) * (Number(it.caras_totales) || 0), 0);
+                  return [
+                  <tr key={`circ-${ck}`} className={`border-t ${isDark ? 'border-zinc-700 bg-zinc-900/60' : 'border-gray-200 bg-gray-50/80'}`}>
+                    <td colSpan={10} className="px-3 py-1.5 pl-9">
+                      <div className="flex items-center gap-2">
+                        <Monitor className={`h-3.5 w-3.5 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`} />
+                        <span className={`text-xs font-semibold ${isDark ? 'text-zinc-200' : 'text-gray-800'}`}>Circuito {cRows[0]?.articulo || '—'}</span>
+                        <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>{cRows.length} pantalla{cRows.length !== 1 ? 's' : ''} · {cCaras} cara{cCaras !== 1 ? 's' : ''}</span>
+                        <div className="flex-1" />
+                        <span className={`text-xs font-mono tabular-nums ${isDark ? 'text-emerald-300/80' : 'text-emerald-700'}`}>{fmtMXN(cTotal)}</span>
+                      </div>
+                    </td>
+                  </tr>,
+                  ...cRows.map((it, i) => {
                 const f = udcFichaDe(it.codigo_unico);
                 const ancho = it.ancho ?? f?.ancho ?? null;
                 const alto = it.alto ?? f?.alto ?? null;
@@ -317,7 +345,10 @@ export function UdcReservadosTable({ items, isDark, tipoPeriodo }: { items: Inve
                   <td className={`${td} ${mono} text-right font-semibold`}>{it.caras_totales ?? 0}</td>
                 </tr>
                 );
-              })}
+              }),
+                  ];
+                  });
+                })()}
               </tbody>
               );
             })}

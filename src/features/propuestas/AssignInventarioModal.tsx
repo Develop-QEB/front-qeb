@@ -2887,6 +2887,14 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
       return;
     }
 
+    // UDC: un circuito sin caras no reserva nada. Si el artículo no trae pantallas
+    // mapeadas (ej. RT-CIRCA-PAQU1-AICM-CDMX) el asesor debe capturar cuántas lleva.
+    if (esUDC && !esCortesia && !esImpresion && !esServicio && !isEspecialArticle(artCode)
+      && (Number(newCara.caras) || 0) + (Number(newCara.bonificacion) || 0) <= 0) {
+      alert('Este circuito UDC no tiene caras. El artículo no trae pantallas definidas: captura cuántas caras/pantallas lleva antes de agregarlo.');
+      return;
+    }
+
     // BF validation: bonificacion > 0 on RT article requires articuloBf
     const needsBfArticle = (newCara.bonificacion || 0) > 0 && !esCortesia && !esBonificacion && !esImpresion && !esServicio && !isEspecialArticle(artCode);
     if (needsBfArticle && !newCara.articuloBf) {
