@@ -19931,9 +19931,11 @@ export function TareaSeguimientoPage() {
                     );
                     const hasItems = itemsPreAprobacion.length > 0;
                     // Verifica que TODOS los artes del item tengan estatus_operaciones = "En Uso".
-                    // Parsea artes_detalle (JSON) poblado por getInventarioConArte para tradicionales.
-                    // Items digitales (sin artes_detalle) o items sin arte asignado no pueden
-                    // aprobarse directo por este botón, siguen el flujo normal de Revisión.
+                    // Parsea artes_detalle (JSON) poblado por getInventarioConArte.
+                    // Jos 2026-12-16: el back ya lo manda también para digitales
+                    // (imagenes_digitales); antes solo tradicionales y en digital este
+                    // botón nunca se habilitaba. Items sin arte asignado siguen el
+                    // flujo normal de Revisión.
                     const itemAllEnUso = (item: InventoryRow): boolean => {
                       if (!item.artes_detalle) return false;
                       try {
@@ -19957,7 +19959,17 @@ export function TareaSeguimientoPage() {
                         .filter(Boolean)
                     );
                     const itemAllFromRAAprobada = (item: InventoryRow): boolean => {
-                      if (!item.artes_detalle || raAprobadaUrls.size === 0) return false;
+                      if (raAprobadaUrls.size === 0) return false;
+                      // Jos 2026-12-16: en DIGITAL el arte asignado se guarda como copia
+                      // con otro nombre (imagenes_digitales.archivo = digital-<camp>-...),
+                      // pero reservas.archivo conserva la URL del arte de la biblioteca.
+                      // Por eso en digital se compara archivo_arte (rsv.archivo) contra
+                      // los artes de Revisión Anticipada aprobados.
+                      const esDigital = /digital/i.test(String(item.tipo_medio || ''));
+                      if (esDigital) {
+                        return raAprobadaUrls.has(((item.archivo_arte || '') + '').trim());
+                      }
+                      if (!item.artes_detalle) return false;
                       try {
                         const parsed = JSON.parse(item.artes_detalle);
                         if (!Array.isArray(parsed) || parsed.length === 0) return false;
