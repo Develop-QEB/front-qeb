@@ -28,6 +28,7 @@ import {
 import { UdcReservadosTable } from './UdcReservadosTable';
 import { UdcMapaAeropuerto } from './UdcMapaAeropuerto';
 import { udcMapaCoord, udcFichaImg, udcFichaDe, UDC_MAPA_COORDS, UDC_MAPA_COORDS_PB, udcPantallaNum } from '../../lib/udc';
+import { cargarImagenPdf, cederAlNavegador, type ImagenPdf } from '../../lib/pdfImagen';
 import udcMapaPA from './assets/udc-mapa-aicm-t1.jpg';
 import udcMapaPB from './assets/udc-mapa-aicm-t1-pb.jpg';
 import type { InventarioReservado as SvcInventarioReservado } from '../../services/propuestas.service';
@@ -271,6 +272,8 @@ export function ClientePropuestaPage() {
 
   // States
   const [expandedResumen, setExpandedResumen] = useState<Set<string>>(new Set());
+  const [generandoPdf, setGenerandoPdf] = useState(false);
+  const pdfEnCursoRef = useRef(false);
   const [filterText, setFilterText] = useState(initialFilterText);
   const [filterPeriodo, setFilterPeriodo] = useState(initialFilterPeriodo);
   const [sortField, setSortField] = useState<string>('');
@@ -626,7 +629,24 @@ export function ClientePropuestaPage() {
     }
   };
 
+  // Envoltura: muestra "Generando PDF…", bloquea clicks repetidos y libera al terminar.
   const handleGeneratePDF = async () => {
+    if (pdfEnCursoRef.current) return;
+    pdfEnCursoRef.current = true;
+    setGenerandoPdf(true);
+    try {
+      await cederAlNavegador();
+      await generarPDF();
+    } catch (error) {
+      console.error('Error generando PDF:', error);
+      alert('Error al generar el PDF. Intenta de nuevo.');
+    } finally {
+      pdfEnCursoRef.current = false;
+      setGenerandoPdf(false);
+    }
+  };
+
+  const generarPDF = async () => {
     try {
       const { jsPDF } = await import('jspdf');
       const autoTable = (await import('jspdf-autotable')).default;
@@ -809,16 +829,11 @@ export function ClientePropuestaPage() {
 
     // UDC: precargar las fichas técnicas (imágenes) para incrustarlas en el PDF
     // (igual que el PDF de la vista compartir interna).
-    const fichaImgCache = new Map<string, HTMLImageElement>();
+    const fichaImgCache = new Map<string, ImagenPdf>();
     if (esUDC && inventario.length > 0) {
       const urls = new Set<string>();
       inventario.forEach(it => { const u = udcFichaImg(it.codigo_unico); if (u) urls.add(u); });
-      await Promise.all(Array.from(urls).map(u => new Promise<void>(resolve => {
-        const img = new Image();
-        img.onload = () => { fichaImgCache.set(u, img); resolve(); };
-        img.onerror = () => resolve();
-        img.src = u;
-      })));
+      await Promise.all(Array.from(urls).map(async u => { const im = await cargarImagenPdf(u, 1000); if (im) fichaImgCache.set(u, im); }));
     }
 
     // Grouped inventory table
@@ -903,7 +918,7 @@ export function ClientePropuestaPage() {
               }
               const x = marginX + 5 + col * (colW + gap);
               if (img) {
-                doc.addImage(img, 'JPEG', x, rowTop, colW, imgH);
+                doc.addImage(img.data, 'JPEG', x, rowTop, colW, imgH, img.alias, 'FAST');
                 doc.setDrawColor(210);
                 doc.rect(x, rowTop, colW, imgH);
               } else {
@@ -995,13 +1010,8 @@ export function ClientePropuestaPage() {
         .map(m => ({ ...m, nums: Object.keys(m.coords).filter(n => reservadosNums.has(n)) }))
         .filter(m => m.nums.length > 0);
       if (planos.length > 0) {
-        const mapaCache = new Map<string, HTMLImageElement>();
-        await Promise.all(planos.map(pl => new Promise<void>(resolve => {
-          const img = new Image();
-          img.onload = () => { mapaCache.set(pl.url, img); resolve(); };
-          img.onerror = () => resolve();
-          img.src = pl.url;
-        })));
+        const mapaCache = new Map<string, ImagenPdf>();
+        await Promise.all(planos.map(async pl => { const im = await cargarImagenPdf(pl.url, 2400, 0.85); if (im) mapaCache.set(pl.url, im); }));
 
         doc.addPage();
         y = 20;
@@ -1025,7 +1035,7 @@ export function ClientePropuestaPage() {
           y += 8;
           const imgX = marginX + (maxW - imgW) / 2;
           if (img) {
-            doc.addImage(img, 'JPEG', imgX, y, imgW, imgH);
+            doc.addImage(img.data, 'JPEG', imgX, y, imgW, imgH, img.alias, 'FAST');
             doc.setDrawColor(210);
             doc.rect(imgX, y, imgW, imgH);
           } else {
@@ -1158,12 +1168,22 @@ export function ClientePropuestaPage() {
               <MapIcon className="h-4 w-4" /> KML
             </button>
             )}
-            <button onClick={handleGeneratePDF} className="flex items-center gap-2 px-4 py-2 bg-[#0054A6] hover:bg-[#003B71] text-white rounded-lg text-sm font-medium shadow-sm transition-colors">
-              <FileText className="h-4 w-4" /> PDF
+            <button onClick={handleGeneratePDF} disabled={generandoPdf} className="flex items-center gap-2 px-4 py-2 bg-[#0054A6] hover:bg-[#003B71] text-white rounded-lg text-sm font-medium shadow-sm transition-colors disabled:opacity-60 disabled:cursor-wait">
+              {generandoPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />} {generandoPdf ? 'Generando…' : 'PDF'}
             </button>
           </div>
         </div>
       </header>
+
+      {generandoPdf && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 backdrop-blur-sm" role="status" aria-live="polite">
+          <div className="flex flex-col items-center gap-3 rounded-2xl bg-white px-8 py-6 shadow-2xl">
+            <Loader2 className="h-8 w-8 animate-spin text-[#0054A6]" />
+            <p className="text-sm font-semibold text-gray-900">Generando PDF…</p>
+            <p className="max-w-xs text-center text-xs text-gray-500">Si trae muchas fichas puede tardar unos segundos. No cierres ni recargues la página.</p>
+          </div>
+        </div>
+      )}
 
       <main className="max-w-7xl mx-auto px-4 py-6 space-y-6">
         {/* Campaign Header */}
