@@ -2717,6 +2717,12 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
       return;
     }
 
+    // CT: la cortesía vive en bonificación; no permitir agregarla en 0.
+    if (esCortesia && (Number(newCara.bonificacion) || 0) <= 0) {
+      alert('Captura las caras en cortesía (no puede ser 0).');
+      return;
+    }
+
     // BF validation: bonificacion > 0 on RT article requires articuloBf
     const needsBfArticle = (newCara.bonificacion || 0) > 0 && !esCortesia && !esBonificacion && !esImpresion && !esServicio && !isEspecialArticle(artCode);
     if (needsBfArticle && !newCara.articuloBf) {

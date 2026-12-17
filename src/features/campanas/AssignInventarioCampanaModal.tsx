@@ -2914,6 +2914,12 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
       return;
     }
 
+    // CT: la cortesía vive en bonificación; no permitir agregarla en 0.
+    if (esCortesia && (Number(newCara.bonificacion) || 0) <= 0) {
+      alert('Captura las caras en cortesía (no puede ser 0).');
+      return;
+    }
+
     let ciudadToSave = newCara.ciudad;
     if (!ciudadToSave && newCara.estados && solicitudFilters?.ciudades) {
       const isAM = newCara.estados.includes('Ciudad de México / AM');
@@ -3434,10 +3440,10 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
             caras_contraflujo: 0,
             articulo: articuloBf.ItemCode,
             descuento: 0,
-            catorcena_inicio: newCara.catorcena_inicio,
-            anio_inicio: newCara.anio_inicio,
-            catorcena_fin: newCara.catorcena_fin,
-            anio_fin: newCara.anio_fin,
+            catorcena_inicio: forcedPeriod?.catorcena ?? newCara.catorcena_inicio,
+            anio_inicio: forcedPeriod?.anio ?? newCara.anio_inicio,
+            catorcena_fin: forcedPeriod?.catorcena ?? newCara.catorcena_fin,
+            anio_fin: forcedPeriod?.anio ?? newCara.anio_fin,
             autorizacion_dg: createdBf.autorizacion_dg || 'aprobado',
             autorizacion_dcm: createdBf.autorizacion_dcm || 'aprobado',
             _originalDg: createdBf.autorizacion_dg || 'aprobado',
@@ -3455,6 +3461,14 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
           localId: `cara-${createdCara.id}`,
           bonificacion: rtBonificacion,
           costo: costoCalculado,
+          // Modo masivo: periodo de ESTA iteración (si no, todas las caras del
+          // rango quedaban en el primer periodo en pantalla y al reservar).
+          inicio_periodo: inicioPeriodoUsar,
+          fin_periodo: finPeriodoUsar,
+          catorcena_inicio: forcedPeriod?.catorcena ?? newCara.catorcena_inicio,
+          anio_inicio: forcedPeriod?.anio ?? newCara.anio_inicio,
+          catorcena_fin: forcedPeriod?.catorcena ?? newCara.catorcena_fin,
+          anio_fin: forcedPeriod?.anio ?? newCara.anio_fin,
           autorizacion_dg: createdCara.autorizacion_dg || 'aprobado',
           autorizacion_dcm: createdCara.autorizacion_dcm || 'aprobado',
           _originalDg: createdCara.autorizacion_dg || 'aprobado',
