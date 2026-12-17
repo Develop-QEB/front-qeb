@@ -1145,6 +1145,10 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       // Jos 2026-12-01 (Fase 3): resumen del total de artes
                       // que se van a mandar (suma por todas las carpetas).
                       let artesTotal = 0;
+                      // Jos 2026-12-17 (ticket IMU 82501): un arte con puro
+                      // nombre (sin archivo) también cuenta como versión; va
+                      // sin archivo y con el enlace del cliente de su carpeta.
+                      let sinArchivo = 0;
                       // Aylin/IMU 2026-12-15 (vía Jos): carpetas que van solo
                       // con el enlace del cliente, sin artes.
                       let soloEnlace = 0;
@@ -1152,13 +1156,17 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                         let conArte = false;
                         for (const a of c.artes) {
                           if (a.url) { artesTotal++; conArte = true; }
+                          else if (a.nombreArte.trim()) { artesTotal++; sinArchivo++; conArte = true; }
                         }
                         if (!conArte && c.enlaceCliente.trim()) soloEnlace++;
                       }
                       if (artesTotal === 0 && carpetasAgrupadas.length === 0) return null;
+                      const detalles: string[] = [];
+                      if (sinArchivo > 0) detalles.push(`${sinArchivo} solo con nombre, sin archivo`);
+                      if (soloEnlace > 0) detalles.push(`${soloEnlace} solo con enlace del cliente`);
                       return (
                         <p className={`mt-2 text-[11px] ${isDark ? 'text-amber-300/80' : 'text-amber-700'}`}>
-                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total{soloEnlace > 0 ? ` (${soloEnlace} solo con enlace del cliente)` : ''}.
+                          Se enviarán {carpetasAgrupadas.length} artículo{carpetasAgrupadas.length === 1 ? '' : 's'} con {artesTotal || 0} arte{artesTotal === 1 ? '' : 's'} en total{detalles.length > 0 ? ` (${detalles.join(', ')})` : ''}.
                         </p>
                       );
                     })()}
@@ -1286,6 +1294,12 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                                       onChange={e => actualizarSlot(g.articulo, slot.id, { nombreArte: e.target.value })}
                                       placeholder="Ej. Arte v1 - versión CMYK"
                                     />
+                                    {/* Jos 2026-12-17: aviso de que un arte con puro nombre sí se manda. */}
+                                    {!slot.url && slot.nombreArte.trim() && (
+                                      <p className={`text-[10px] mt-1 ${isDark ? 'text-amber-300/80' : 'text-amber-700'}`}>
+                                        Sin archivo: se enviará como versión solo con el nombre{carpeta.enlaceCliente.trim() ? ' y el enlace del cliente' : ''}.
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
                               ))}
@@ -1332,7 +1346,8 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       if (carpetasAgrupadas.length === 0) { setError('Selecciona al menos un artículo'); return; }
                       if (subiendoAlguno) { setError('Espera a que terminen las subidas en curso'); return; }
                       // Jos 2026-12-01: construir payload de carpetas.
-                      // Validar: cada carpeta debe tener al menos 1 arte con archivo + nombre.
+                      // Validar: cada carpeta debe tener al menos 1 arte (con
+                      // archivo o solo con nombre) o el enlace del cliente.
                       // Enlace cliente opcional pero debe ser URL válida si viene.
                       const carpetasPayload: Array<{
                         nombre_articulo: string;
@@ -1351,13 +1366,19 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                         const artesOk: Array<{ archivo: string; nombre_arte: string }> = [];
                         for (let i = 0; i < c.artes.length; i++) {
                           const s = c.artes[i];
-                          if (!s.url) continue; // slot vacío: skip
                           const nombre = s.nombreArte.trim();
+                          // Jos 2026-12-17 (ticket IMU 82501): un arte con puro
+                          // nombre también cuenta como versión (antes se
+                          // descartaba callado y IMU perdió 3 versiones por
+                          // artículo). Va con archivo vacío y el back le pone
+                          // el enlace del cliente de la carpeta. Solo se salta
+                          // el slot totalmente vacío (sin archivo y sin nombre).
+                          if (!s.url && !nombre) continue;
                           if (!nombre) {
                             setError(`Carpeta ${g.articulo}, arte ${i + 1}: el nombre del arte es requerido`);
                             return;
                           }
-                          artesOk.push({ archivo: s.url, nombre_arte: nombre });
+                          artesOk.push({ archivo: s.url || '', nombre_arte: nombre });
                         }
                         // Aylin/IMU 2026-12-15 (vía Jos): se puede mandar la
                         // solicitud solo con el enlace del cliente cuando aún
@@ -1393,7 +1414,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                       createMutation.isPending ||
                       subiendoAlguno ||
                       carpetasAgrupadas.length === 0 ||
-                      !Object.values(carpetasForm).some(c => c.enlaceCliente.trim() || c.artes.some(a => a.url && a.nombreArte.trim()))
+                      !Object.values(carpetasForm).some(c => c.enlaceCliente.trim() || c.artes.some(a => a.nombreArte.trim()))
                     }
                     className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-fuchsia-600 hover:bg-fuchsia-700 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
