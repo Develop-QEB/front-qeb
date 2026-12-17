@@ -8707,7 +8707,15 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             <span>Modo masivo</span>
                             <button
                               type="button"
-                              onClick={() => setModoMasivoP(!modoMasivoP)}
+                              onClick={() => {
+                                // Prender o apagar arranca con fin = inicio (un solo periodo):
+                                // al apagar no puede quedar un Cat. fin distinto.
+                                setModoMasivoP(!modoMasivoP);
+                                if (newCara.catorcena_inicio && newCara.anio_inicio) {
+                                  const p = catorcenasData?.data.find(x => x.a_o === newCara.anio_inicio && x.numero_catorcena === newCara.catorcena_inicio);
+                                  setNewCara({ ...newCara, catorcena_fin: newCara.catorcena_inicio, anio_fin: newCara.anio_inicio, fin_periodo: p?.fecha_fin || newCara.fin_periodo });
+                                }
+                              }}
                               className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${modoMasivoP ? 'bg-purple-500' : (isDark ? 'bg-zinc-700' : 'bg-gray-300')}`}
                               title="Crea varias caras en un rango de catorcenas"
                             >
@@ -8998,7 +9006,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             );
                           })()
                         ) : (
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className={`grid grid-cols-1 ${(!editingCaraId && modoMasivoP) ? 'sm:grid-cols-2' : ''} gap-2`}>
                           {/* Catorcena Inicio */}
                           <select
                             value={newCara.catorcena_inicio && newCara.anio_inicio ? `${newCara.anio_inicio}-${newCara.catorcena_inicio}` : ''}
@@ -9029,7 +9037,8 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                                   let finCat = newCara.catorcena_fin;
                                   let finYear = newCara.anio_fin;
                                   let finPeriodo = newCara.fin_periodo;
-                                  if (!finCat || currentFinVal < newIniVal) {
+                                  // Sin modo masivo: fin SIEMPRE = inicio (un solo periodo).
+                                  if (!(!editingCaraId && modoMasivoP) || !finCat || currentFinVal < newIniVal) {
                                     finCat = cat;
                                     finYear = year;
                                     finPeriodo = periodIni?.fecha_fin || '';
@@ -9059,7 +9068,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             disabled={!canEditResumen}
                             className={`w-full px-3 py-2 ${isDark ? 'bg-zinc-800' : 'bg-gray-50'} border ${isDark ? 'border-zinc-700' : 'border-gray-200'} rounded-lg text-sm ${isDark ? 'text-white' : 'text-gray-900'} focus:outline-none focus:ring-1 focus:ring-purple-500/50 ${(!canEditResumen) ? 'opacity-60 cursor-not-allowed' : ''}`}
                           >
-                            <option value="">{tipoPeriodo === 'mensual' ? 'Mes inicio' : 'Cat. inicio'}</option>
+                            <option value="">{tipoPeriodo === 'mensual' ? 'Mes inicio' : ((!editingCaraId && modoMasivoP) ? 'Cat. inicio' : 'Catorcena')}</option>
                             {tipoPeriodo === 'mensual' ? (
                               (() => {
                                 const options: { year: number; month: number }[] = [];
@@ -9095,7 +9104,8 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                             )}
                           </select>
 
-                          {/* Catorcena/Mes Fin */}
+                          {/* Catorcena/Mes Fin — SOLO con modo masivo ON */}
+                          {(!editingCaraId && modoMasivoP) && (
                           <select
                             value={newCara.catorcena_fin && newCara.anio_fin ? `${newCara.anio_fin}-${newCara.catorcena_fin}` : ''}
                             onChange={(e) => {
@@ -9161,6 +9171,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                                 ))
                             )}
                           </select>
+                          )}
                         </div>
                         )}
                       </div>

@@ -8649,7 +8649,14 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                             <span>Modo masivo</span>
                             <button
                               type="button"
-                              onClick={() => setModoMasivoC(!modoMasivoC)}
+                              onClick={() => {
+                                // Prender o apagar arranca con fin = inicio (un solo periodo).
+                                setModoMasivoC(!modoMasivoC);
+                                if (newCara.catorcena_inicio && newCara.anio_inicio) {
+                                  const p = catorcenasData?.data.find(x => x.a_o === newCara.anio_inicio && x.numero_catorcena === newCara.catorcena_inicio);
+                                  setNewCara({ ...newCara, catorcena_fin: newCara.catorcena_inicio, anio_fin: newCara.anio_inicio, fin_periodo: p?.fecha_fin || newCara.fin_periodo });
+                                }
+                              }}
                               className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${modoMasivoC ? 'bg-purple-500' : 'bg-zinc-700'}`}
                               title="Crea varias caras en un rango de catorcenas"
                             >
@@ -8934,6 +8941,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                             );
                           })()
                         ) : (
+                        <div className={`grid grid-cols-1 ${(!editingCaraId && tipoPeriodo === 'catorcena' && modoMasivoC) ? 'sm:grid-cols-2' : ''} gap-2`}>
                         <select
                           value={newCara.catorcena_inicio && newCara.anio_inicio ? `${newCara.anio_inicio}-${newCara.catorcena_inicio}` : ''}
                           onChange={(e) => {
@@ -8954,14 +8962,20 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                                 });
                               } else {
                                 const period = catorcenasData?.data.find(c => c.a_o === year && c.numero_catorcena === cat);
+                                // Modo masivo: conservar el fin si sigue siendo >= inicio. Sin masivo: fin = inicio.
+                                const finActual = (newCara.anio_fin || 0) * 100 + (newCara.catorcena_fin || 0);
+                                const conservaFin = (!editingCaraId && tipoPeriodo === 'catorcena' && modoMasivoC) && !!newCara.catorcena_fin && finActual >= year * 100 + cat;
+                                const finCat = conservaFin ? newCara.catorcena_fin! : cat;
+                                const finYear = conservaFin ? newCara.anio_fin! : year;
+                                const periodFin = catorcenasData?.data.find(c => c.a_o === finYear && c.numero_catorcena === finCat);
                                 setNewCara({
                                   ...newCara,
                                   catorcena_inicio: cat,
                                   anio_inicio: year,
-                                  catorcena_fin: cat,
-                                  anio_fin: year,
+                                  catorcena_fin: finCat,
+                                  anio_fin: finYear,
                                   inicio_periodo: period?.fecha_inicio || '',
-                                  fin_periodo: period?.fecha_fin || ''
+                                  fin_periodo: periodFin?.fecha_fin || period?.fecha_fin || ''
                                 });
                               }
                             } else {
@@ -8979,7 +8993,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                           disabled={!canEditResumen || editingCaraHasReservas}
                           className={`w-full px-3 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-purple-500/50 ${(!canEditResumen || editingCaraHasReservas) ? 'opacity-60 cursor-not-allowed' : ''}`}
                         >
-                          <option value="">{tipoPeriodo === 'mensual' ? 'Seleccionar mes' : 'Seleccionar catorcena'}</option>
+                          <option value="">{tipoPeriodo === 'mensual' ? 'Seleccionar mes' : ((!editingCaraId && tipoPeriodo === 'catorcena' && modoMasivoC) ? 'Cat. inicio' : 'Seleccionar catorcena')}</option>
                           {tipoPeriodo === 'mensual' ? (
                             (() => {
                               // Generate monthly options from propuesta date range
@@ -9022,6 +9036,35 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                               ))
                           )}
                         </select>
+                        {/* Cat. fin — SOLO con modo masivo ON */}
+                        {(!editingCaraId && tipoPeriodo === 'catorcena' && modoMasivoC) && (
+                          <select
+                            value={newCara.catorcena_fin && newCara.anio_fin ? `${newCara.anio_fin}-${newCara.catorcena_fin}` : ''}
+                            onChange={(e) => {
+                              if (!canEditResumen || !e.target.value) return;
+                              const [year, cat] = e.target.value.split('-').map(Number);
+                              const periodFin = catorcenasData?.data.find(c => c.a_o === year && c.numero_catorcena === cat);
+                              setNewCara({ ...newCara, catorcena_fin: cat, anio_fin: year, fin_periodo: periodFin?.fecha_fin || '' });
+                            }}
+                            disabled={!canEditResumen || !newCara.catorcena_inicio}
+                            className={`w-full px-3 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-purple-500/50 ${(!canEditResumen || !newCara.catorcena_inicio) ? 'opacity-60 cursor-not-allowed' : ''}`}
+                          >
+                            <option value="">Cat. fin</option>
+                            {catorcenasData?.data
+                              .filter(c => {
+                                const catValue = c.a_o * 100 + c.numero_catorcena;
+                                const minValue = (newCara.anio_inicio || 0) * 100 + (newCara.catorcena_inicio || 0);
+                                const maxValue = (yearFin || 9999) * 100 + (catorcenaFin || 99);
+                                return catValue >= minValue && catValue <= maxValue;
+                              })
+                              .map(c => (
+                                <option key={`${c.a_o}-${c.numero_catorcena}-fin`} value={`${c.a_o}-${c.numero_catorcena}`}>
+                                  Cat {c.numero_catorcena} / {c.a_o}
+                                </option>
+                              ))}
+                          </select>
+                        )}
+                        </div>
                         )}
                       </div>
                     </div>
@@ -9331,7 +9374,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                         }}
                         className="px-4 py-2 bg-purple-500 text-white rounded-lg text-sm hover:bg-purple-600 transition-colors"
                       >
-                        {editingCaraId ? 'Actualizar' : 'Agregar'}{modoMasivoC && newCara.catorcena_inicio !== newCara.catorcena_fin ? ' (rango)' : ''}
+                        {editingCaraId ? 'Actualizar' : 'Agregar'}{(!editingCaraId && tipoPeriodo === 'catorcena' && modoMasivoC) && ((newCara.anio_inicio || 0) * 100 + (newCara.catorcena_inicio || 0)) !== ((newCara.anio_fin || 0) * 100 + (newCara.catorcena_fin || 0)) ? ' (rango)' : ''}
                       </button>
                     </div>
                   </div>
