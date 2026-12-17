@@ -27,7 +27,9 @@ import {
 } from './origenReserva';
 import { UdcReservadosTable } from './UdcReservadosTable';
 import { UdcMapaAeropuerto } from './UdcMapaAeropuerto';
-import { udcMapaCoord } from '../../lib/udc';
+import { udcMapaCoord, udcFichaImg, udcFichaDe, UDC_MAPA_COORDS, UDC_MAPA_COORDS_PB, udcPantallaNum } from '../../lib/udc';
+import udcMapaPA from './assets/udc-mapa-aicm-t1.jpg';
+import udcMapaPB from './assets/udc-mapa-aicm-t1-pb.jpg';
 import type { InventarioReservado as SvcInventarioReservado } from '../../services/propuestas.service';
 
 // Config UNICA de Google Maps (mismo id/key/libraries en toda la app) para
@@ -805,6 +807,20 @@ export function ClientePropuestaPage() {
       }
     }
 
+    // UDC: precargar las fichas técnicas (imágenes) para incrustarlas en el PDF
+    // (igual que el PDF de la vista compartir interna).
+    const fichaImgCache = new Map<string, HTMLImageElement>();
+    if (esUDC && inventario.length > 0) {
+      const urls = new Set<string>();
+      inventario.forEach(it => { const u = udcFichaImg(it.codigo_unico); if (u) urls.add(u); });
+      await Promise.all(Array.from(urls).map(u => new Promise<void>(resolve => {
+        const img = new Image();
+        img.onload = () => { fichaImgCache.set(u, img); resolve(); };
+        img.onerror = () => resolve();
+        img.src = u;
+      })));
+    }
+
     // Grouped inventory table
     if (inventario.length > 0) {
       const grouped: Record<string, Record<string, typeof inventario>> = {};
@@ -844,6 +860,16 @@ export function ClientePropuestaPage() {
           const groupBonif = items.reduce((sum, i) => sum + (Number(i.caras_bonificadas) || 0), 0);
           const groupTarifa = items.reduce((sum, i) => sum + inversionBruta(i), 0);
 
+          if (esUDC) {
+            const first = items[0];
+            const u0 = first ? udcFichaImg(first.codigo_unico) : null;
+            const img0 = u0 ? fichaImgCache.get(u0) : undefined;
+            const colW0 = (pageWidth - marginX * 2 - 10 - 6) / 2;
+            const ratio0 = img0 && img0.naturalWidth > 0 ? img0.naturalWidth / img0.naturalHeight : 1.647;
+            const need = 8 + colW0 / ratio0 + 14;
+            if (y + need > pageHeight - 18) { doc.addPage(); y = 20; }
+          }
+
           doc.setFillColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
           doc.roundedRect(marginX + 5, y, pageWidth - marginX * 2 - 10, 6, 1, 1, 'F');
           doc.setFontSize(8);
@@ -854,6 +880,68 @@ export function ClientePropuestaPage() {
           doc.setFont('helvetica', 'normal');
           doc.text(`Renta: ${groupCaras}${groupBonif > 0 ? `  |  Bonif: ${groupBonif}` : ''}  |  Tarifa: ${formatCurrency(groupTarifaUnit)}  |  Inversion: ${formatCurrency(groupTarifa)}`, pageWidth - marginX - 10, y + 4, { align: 'right' });
           y += 8;
+
+          if (esUDC) {
+            // === UDC: FICHAS TÉCNICAS (imágenes) + datos básicos, 2 por fila ===
+            const gap = 6;
+            const colW = (pageWidth - marginX * 2 - 10 - gap) / 2;
+            let col = 0;
+            let rowTop = y;
+            let rowMaxH = 0;
+            for (const it of items) {
+              const f = udcFichaDe(it.codigo_unico);
+              const url = udcFichaImg(it.codigo_unico);
+              const img = url ? fichaImgCache.get(url) : undefined;
+              const ratio = img && img.naturalWidth > 0 ? img.naturalWidth / img.naturalHeight : 1.647;
+              const imgH = colW / ratio;
+              const cellH = imgH + 14;
+              if (rowTop + cellH > pageHeight - 18) {
+                doc.addPage();
+                rowTop = 20;
+                col = 0;
+                rowMaxH = 0;
+              }
+              const x = marginX + 5 + col * (colW + gap);
+              if (img) {
+                doc.addImage(img, 'JPEG', x, rowTop, colW, imgH);
+                doc.setDrawColor(210);
+                doc.rect(x, rowTop, colW, imgH);
+              } else {
+                doc.setFillColor(245, 245, 245);
+                doc.rect(x, rowTop, colW, imgH, 'F');
+                doc.setFontSize(8);
+                doc.setTextColor(150, 150, 150);
+                doc.text('Ficha técnica no disponible', x + colW / 2, rowTop + imgH / 2, { align: 'center' });
+              }
+              const anyIt = it as InventarioReservado & { ancho?: number | null; alto?: number | null };
+              const nombre = it.codigo_unico || 'Pantalla';
+              const zona = f?.zona || it.ubicacion || '';
+              const medida = (anyIt.ancho && anyIt.alto) ? `${anyIt.ancho}x${anyIt.alto}px` : (f ? f.medida : '');
+              const dur = f ? `${f.duracion} seg` : '';
+              const tarifaStr = `Tarifa: ${formatCurrency(tarifaBruta(it))}`;
+              const tipo = (Number(it.caras_bonificadas) || 0) > 0 && (Number(it.caras_renta) || 0) === 0 ? 'Bonificación' : 'Renta';
+              doc.setFontSize(9);
+              doc.setFont('helvetica', 'bold');
+              doc.setTextColor(40, 40, 40);
+              doc.text(`${nombre}${zona ? `   ·   ${zona}` : ''}`, x + 1, rowTop + imgH + 5);
+              doc.setFontSize(7.5);
+              doc.setFont('helvetica', 'normal');
+              doc.setTextColor(90, 90, 90);
+              doc.text([medida, dur, tipo, tarifaStr].filter(Boolean).join('   ·   '), x + 1, rowTop + imgH + 9);
+              const horarioStr = (it.hora_inicio || it.hora_fin) ? horarioLabel(it.hora_inicio, it.hora_fin) : '';
+              if (horarioStr) {
+                doc.setFontSize(7.5);
+                doc.setTextColor(124, 58, 237);
+                doc.text(`Horario diario: ${horarioStr}`, x + 1, rowTop + imgH + 12.5);
+              }
+              rowMaxH = Math.max(rowMaxH, cellH);
+              col++;
+              if (col === 2) { col = 0; rowTop += rowMaxH + gap; rowMaxH = 0; }
+            }
+            if (col === 1) rowTop += rowMaxH + gap;
+            y = rowTop + 2;
+            return;
+          }
 
           // Si todos los items del grupo son puente peatonal, usar "Puentes"
           const groupAllPP = items.length > 0 && items.every(i => (i.mueble || '').toUpperCase().includes('PUENTE PEATONAL'));
@@ -894,6 +982,82 @@ export function ClientePropuestaPage() {
         });
         y += 5;
       });
+    }
+
+    // === UDC: MAPAS DEL AEROPUERTO (apilados), igual que el PDF interno ===
+    if (esUDC && inventario.length > 0) {
+      const reservadosNums = new Set(inventario.map(i => udcPantallaNum(i.codigo_unico)).filter(Boolean));
+      const MAPAS_PDF: { titulo: string; url: string; coords: Record<string, { x: number; y: number }> }[] = [
+        { titulo: 'Terminal 1 · Planta Alta', url: udcMapaPA, coords: UDC_MAPA_COORDS },
+        { titulo: 'Terminal 1 · Planta Baja', url: udcMapaPB, coords: UDC_MAPA_COORDS_PB },
+      ];
+      const planos = MAPAS_PDF
+        .map(m => ({ ...m, nums: Object.keys(m.coords).filter(n => reservadosNums.has(n)) }))
+        .filter(m => m.nums.length > 0);
+      if (planos.length > 0) {
+        const mapaCache = new Map<string, HTMLImageElement>();
+        await Promise.all(planos.map(pl => new Promise<void>(resolve => {
+          const img = new Image();
+          img.onload = () => { mapaCache.set(pl.url, img); resolve(); };
+          img.onerror = () => resolve();
+          img.src = pl.url;
+        })));
+
+        doc.addPage();
+        y = 20;
+        y = addSectionTitle('UBICACIÓN EN EL AEROPUERTO (AICM)', y);
+
+        const maxW = pageWidth - marginX * 2;
+        for (const plano of planos) {
+          const img = mapaCache.get(plano.url);
+          const ratio = img && img.naturalWidth > 0 ? img.naturalWidth / img.naturalHeight : 2;
+          let imgW = maxW;
+          let imgH = imgW / ratio;
+          const maxH = pageHeight - 48;
+          if (imgH > maxH) { imgH = maxH; imgW = imgH * ratio; }
+          if (y + 8 + imgH > pageHeight - 18) { doc.addPage(); y = 20; }
+          doc.setFillColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
+          doc.roundedRect(marginX, y, maxW, 6, 1, 1, 'F');
+          doc.setFontSize(8);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(255, 255, 255);
+          doc.text(`${plano.titulo}  ·  ${plano.nums.length} reservada${plano.nums.length !== 1 ? 's' : ''}`, marginX + 4, y + 4);
+          y += 8;
+          const imgX = marginX + (maxW - imgW) / 2;
+          if (img) {
+            doc.addImage(img, 'JPEG', imgX, y, imgW, imgH);
+            doc.setDrawColor(210);
+            doc.rect(imgX, y, imgW, imgH);
+          } else {
+            doc.setFillColor(245, 245, 245);
+            doc.rect(imgX, y, imgW, imgH, 'F');
+          }
+          for (const num of plano.nums) {
+            const pos = plano.coords[num];
+            if (!pos) continue;
+            const px = imgX + (pos.x / 100) * imgW;
+            const py = y + (pos.y / 100) * imgH;
+            doc.setFillColor(16, 185, 129);
+            doc.setDrawColor(255, 255, 255);
+            doc.setLineWidth(0.4);
+            doc.circle(px, py, 1.6, 'FD');
+          }
+          doc.setLineWidth(0.2);
+          y += imgH + 6;
+        }
+
+        const fuera = Array.from(reservadosNums).filter(n => n && !MAPAS_PDF.some(m => m.coords[n]));
+        if (fuera.length > 0) {
+          const nombres = fuera.map(n => udcFichaDe(n)?.nombre || `DIGITAL ${n}`).sort();
+          if (y > pageHeight - 26) { doc.addPage(); y = 20; }
+          doc.setFontSize(7.5);
+          doc.setFont('helvetica', 'italic');
+          doc.setTextColor(90, 90, 90);
+          const txt = doc.splitTextToSize(`Reservadas sin plano disponible aún: ${nombres.join(', ')}`, maxW);
+          doc.text(txt, marginX, y + 3);
+          y += txt.length * 4 + 4;
+        }
+      }
     }
 
     // Footer
