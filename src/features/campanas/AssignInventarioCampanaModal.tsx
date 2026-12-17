@@ -3026,6 +3026,12 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
       return;
     }
 
+    // CT: la cortesía vive en bonificación; no permitir agregarla en 0.
+    if (esCortesia && (Number(newCara.bonificacion) || 0) <= 0) {
+      alert('Captura las caras en cortesía (no puede ser 0).');
+      return;
+    }
+
     // UDC: un circuito sin caras no reserva nada. Si el artículo no trae pantallas
     // mapeadas (ej. RT-CIRCA-PAQU1-AICM-CDMX) el asesor debe capturar cuántas lleva.
     if (esUDC && !esCortesia && !esImpresion && !esServicio && !isEspecialArticle(artCode)

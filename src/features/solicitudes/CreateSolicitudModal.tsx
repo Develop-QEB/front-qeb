@@ -1463,6 +1463,12 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       return;
     }
 
+    // CT: la cortesía vive en bonificación; no permitir agregarla en 0.
+    if (esCortesia && (Number(newCara.bonificacion) || 0) <= 0) {
+      alert('Captura las caras en cortesía (no puede ser 0).');
+      return;
+    }
+
     // BF validation: if bonificacion > 0 on a regular RT article, require articuloBf
     const needsBfArticle = newCara.bonificacion > 0 && !esCortesia && !esBonificacion && !esImpresion && !esEspecial && !esServicio;
     if (needsBfArticle && !newCara.articuloBf) {
