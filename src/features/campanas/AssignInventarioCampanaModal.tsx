@@ -2914,6 +2914,12 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
       return;
     }
 
+    // CT: la cortesía vive en bonificación; no permitir agregarla en 0.
+    if (esCortesia && (Number(newCara.bonificacion) || 0) <= 0) {
+      alert('Captura las caras en cortesía (no puede ser 0).');
+      return;
+    }
+
     let ciudadToSave = newCara.ciudad;
     if (!ciudadToSave && newCara.estados && solicitudFilters?.ciudades) {
       const isAM = newCara.estados.includes('Ciudad de México / AM');
