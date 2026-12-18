@@ -9432,7 +9432,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                           disabled={!canEditResumen || editingCaraHasReservas}
                           className={`w-full px-3 py-2 ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-white border-gray-300 text-gray-900'} border rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-purple-500/50 ${(!canEditResumen || editingCaraHasReservas) ? 'opacity-60 cursor-not-allowed' : ''}`}
                         >
-                          <option value="">{tipoPeriodo === 'mensual' ? (usarRangoC ? 'Mes inicio' : 'Seleccionar mes') : (usarRangoC ? 'Cat. inicio' : 'Seleccionar catorcena')}</option>
+                          <option value="">{tipoPeriodo === 'mensual' ? (usarRangoC ? 'Mes inicio' : 'Seleccionar mes') : (usarRangoC ? 'Cat. inicio' : 'Catorcena')}</option>
                           {tipoPeriodo === 'mensual' ? (
                             (() => {
                               // Meses del rango en vivo del encabezado
@@ -9492,7 +9492,10 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                               catorcenasData?.data
                                 .filter(c => {
                                   const catValue = c.a_o * 100 + c.numero_catorcena;
-                                  const minValue = (newCara.anio_inicio || 0) * 100 + (newCara.catorcena_inicio || 0);
+                                  // Sin Cat. inicio aún, el mínimo es el inicio del rango del encabezado (no 0).
+                                  const minValue = (newCara.anio_inicio && newCara.catorcena_inicio)
+                                    ? newCara.anio_inicio * 100 + newCara.catorcena_inicio
+                                    : (yearInicio || 0) * 100 + (catorcenaInicio || 0);
                                   const maxValue = (yearFin || 9999) * 100 + (catorcenaFin || 99);
                                   return catValue >= minValue && catValue <= maxValue;
                                 })

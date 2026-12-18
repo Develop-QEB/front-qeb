@@ -9474,7 +9474,10 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
                               catorcenasData?.data
                                 .filter(c => {
                                   const catValue = c.a_o * 100 + c.numero_catorcena;
-                                  const minValue = (newCara.anio_inicio || 0) * 100 + (newCara.catorcena_inicio || 0);
+                                  // Sin Cat. inicio aún, el mínimo es el inicio del rango del encabezado (no 0).
+                                  const minValue = (newCara.anio_inicio && newCara.catorcena_inicio)
+                                    ? newCara.anio_inicio * 100 + newCara.catorcena_inicio
+                                    : (yearInicio || 0) * 100 + (catorcenaInicio || 0);
                                   const maxValue = (yearFin || 9999) * 100 + (catorcenaFin || 99);
                                   return catValue >= minValue && catValue <= maxValue;
                                 })
