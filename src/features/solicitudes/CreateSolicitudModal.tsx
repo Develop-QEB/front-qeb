@@ -3755,7 +3755,8 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                     </>
                   )}
 
-                  {/* Renta */}
+                  {/* Renta (oculto para CT: la cortesía se captura en Bonificación = "Caras en Cortesía") */}
+                  {!newCara.articulo?.ItemCode?.toUpperCase().startsWith('CT') && (
                   <div>
                     <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
                       {newCara.articulo?.ItemCode?.toUpperCase().startsWith('IM') ? 'Impresiones' : isServicioCFArticle(newCara.articulo?.ItemCode) ? 'Servicios' : newCara.articulo?.ItemCode?.toUpperCase().startsWith('IN') ? 'Intercambio' : isEspecialArticle(newCara.articulo?.ItemCode || '') ? 'Ejec. Especiales' : 'Caras'}
@@ -3778,10 +3779,12 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                     />
                   </div>
 
+                  )}
+
                   {/* Bonificacion */}
                   <div>
                     <label className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                      {newCara.articulo?.ItemCode?.toUpperCase().startsWith('CT') ? 'Cortesía' : 'Bonificación'}
+                      {newCara.articulo?.ItemCode?.toUpperCase().startsWith('CT') ? 'Caras en Cortesía' : 'Bonificación'}
                     </label>
                     <input
                       type="number"
