@@ -279,6 +279,9 @@ export interface InventarioConArte {
   // JSON string con [{archivo, nota, spot}] por reserva. Permite mostrar
   // varios artes (spots) por reserva con sus notas en la galería del Versionario.
   artes_detalle?: string | null;
+  // Jos 2026-12-17 (Asana 1221633948755543): 1 cuando alguna reserva del
+  // renglón pasó por "Cambio de Arte" (lo calcula el back desde historial).
+  cambio_arte?: number | null;
 }
 
 export interface SolicitudCara {
@@ -1220,6 +1223,20 @@ export const campanasService = {
     });
     if (!response.data.success || !response.data.data) {
       throw new Error(response.data.error || 'Error al asignar arte');
+    }
+    return response.data.data;
+  },
+
+  // Jos 2026-12-17 (Asana 1221633948755543): Cambio de Arte. Limpia el arte de
+  // caras ya aprobadas/instaladas, las saca de sus tareas y las regresa a
+  // "Subir Artes" para reiniciar el flujo. El motivo es obligatorio.
+  async cambioArte(campanaId: number, reservaIds: number[], motivo: string): Promise<{ reservas: number; tareasActualizadas: number }> {
+    const response = await api.post<ApiResponse<{ reservas: number; tareasActualizadas: number }>>(`/campanas/${campanaId}/cambio-arte`, {
+      reservaIds,
+      motivo,
+    });
+    if (!response.data.success || !response.data.data) {
+      throw new Error(response.data.error || 'Error al aplicar el cambio de arte');
     }
     return response.data.data;
   },

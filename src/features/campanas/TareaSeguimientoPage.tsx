@@ -441,6 +441,9 @@ interface InventoryRow {
   imu?: number | string;
   // Para Testigo
   testigo_status?: 'pendiente' | 'validado' | 'rechazado';
+  // Jos 2026-12-17 (Asana 1221633948755543): 1 si la cara pasó por "Cambio de Arte"
+  // (lo calcula el back desde historial; alimenta el pill del gestor).
+  cambio_arte?: number;
 }
 
 interface TaskRow {
@@ -15967,6 +15970,12 @@ export function TareaSeguimientoPage() {
   const [isConfirmClearModalOpen, setIsConfirmClearModalOpen] = useState(false);
   const [tareasAfectadas, setTareasAfectadas] = useState<Array<{ id: number; titulo: string | null; tipo: string | null; estatus: string | null; responsable: string | null }>>([]);
   const [isCheckingTareas, setIsCheckingTareas] = useState(false);
+  // Jos 2026-12-17 (Asana 1221633948755543): modal de Cambio de Arte
+  const [isCambioArteModalOpen, setIsCambioArteModalOpen] = useState(false);
+  const [cambioArteMotivo, setCambioArteMotivo] = useState('');
+  const [cambioArteTareas, setCambioArteTareas] = useState<Array<{ id: number; titulo: string | null; tipo: string | null; estatus: string | null; responsable: string | null }>>([]);
+  const [isCheckingCambioArte, setIsCheckingCambioArte] = useState(false);
+  const [cambioArteError, setCambioArteError] = useState<string | null>(null);
 
   // Modal advertencia de tareas existentes al crear tarea
   const [isTaskWarningModalOpen, setIsTaskWarningModalOpen] = useState(false);
@@ -16196,6 +16205,35 @@ export function TareaSeguimientoPage() {
     },
     onError: (error) => {
       setUploadArtError(error instanceof Error ? error.message : 'Error al asignar arte');
+    },
+  });
+
+  // Jos 2026-12-17 (Asana 1221633948755543): Cambio de Arte. Mismas
+  // invalidaciones que assignArteMutation: la cara sale de Revisar y Aprobar /
+  // Validar Instalación y reaparece en Subir Artes; las tareas cambian.
+  const cambioArteMutation = useMutation({
+    mutationFn: ({ reservaIds, motivo }: { reservaIds: number[]; motivo: string }) =>
+      campanasService.cambioArte(campanaId, reservaIds, motivo),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['campana-inventario-sin-arte'], exact: false });
+      queryClient.invalidateQueries({ queryKey: ['campana-inventario-arte'], exact: false });
+      queryClient.invalidateQueries({ queryKey: ['campana-artes-existentes'], exact: false });
+      queryClient.invalidateQueries({ queryKey: ['campana-tareas', campanaId] });
+      queryClient.invalidateQueries({ queryKey: ['campana-inventario-testigos', campanaId] });
+      queryClient.invalidateQueries({ queryKey: ['campanas'] });
+      setIsCambioArteModalOpen(false);
+      setCambioArteMotivo('');
+      setCambioArteTareas([]);
+      setCambioArteError(null);
+      setSelectedInventoryIds(new Set());
+      setCreateTaskSuccess(
+        `Cambio de Arte aplicado a ${data.reservas} reserva(s). Las caras regresaron a "Subir Artes" con la etiqueta Cambio de Arte`
+        + (data.tareasActualizadas > 0 ? ` y se actualizaron ${data.tareasActualizadas} tarea(s).` : '.')
+      );
+      setTimeout(() => setCreateTaskSuccess(null), 8000);
+    },
+    onError: (error) => {
+      setCambioArteError(error instanceof Error ? error.message : 'Error al aplicar el cambio de arte');
     },
   });
 
@@ -16536,6 +16574,8 @@ export function TareaSeguimientoPage() {
       artes_detalle: item.artes_detalle || null,
       imu: item.IMU || '',
       articulo: item.articulo || '',
+      // Jos 2026-12-17 (Asana 1221633948755543): badge Cambio de Arte (1/0 del back)
+      cambio_arte: Number(item.cambio_arte) === 1 ? 1 : 0,
     };
   }, []);
 
@@ -18424,6 +18464,31 @@ export function TareaSeguimientoPage() {
     });
   }, [selectedInventoryItems, instalacionStatusMap]);
 
+  // Jos 2026-12-17 (Asana 1221633948755543): abre el modal de Cambio de Arte.
+  // Consulta las tareas activas que referencian las caras seleccionadas para
+  // avisar cuáles perderán esas caras (checkReservasTareas solo trae activas).
+  // A diferencia de Limpiar Arte NO se bloquea por instalación activa: el
+  // objetivo es justamente reiniciar caras ya aprobadas o instaladas.
+  const handleCambioArteClick = useCallback(async () => {
+    const reservaIds = selectedInventoryItems.flatMap(item =>
+      item.rsv_id.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id))
+    );
+    if (reservaIds.length === 0) return;
+    setCambioArteError(null);
+    setCambioArteMotivo('');
+    setIsCheckingCambioArte(true);
+    try {
+      const result = await campanasService.checkReservasTareas(campanaId, reservaIds);
+      setCambioArteTareas(result.hasTareas ? result.tareas : []);
+    } catch (error) {
+      console.error('Error verificando tareas para Cambio de Arte:', error);
+      setCambioArteTareas([]);
+    } finally {
+      setIsCheckingCambioArte(false);
+      setIsCambioArteModalOpen(true);
+    }
+  }, [selectedInventoryItems, campanaId]);
+
   // Verificar si las reservas seleccionadas ya tienen tareas activas antes de crear una nueva
   const handleCreateTaskClick = useCallback(async () => {
     if (selectedInventoryIds.size === 0) return;
@@ -18968,7 +19033,15 @@ export function TareaSeguimientoPage() {
           {item.tradicional_digital}
         </span>
       </td>
-      <td className="p-2 text-xs font-medium text-white">{item.codigo_unico}</td>
+      <td className="p-2 text-xs font-medium text-white">
+        <div className="flex items-center gap-1.5">
+          {item.codigo_unico}
+          {/* Jos 2026-12-17 (Asana 1221633948755543): la cara reinició su flujo de arte */}
+          {item.cambio_arte === 1 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full whitespace-nowrap" title="Esta cara reinició su flujo de arte (Cambio de Arte)">Cambio de Arte</span>
+          )}
+        </div>
+      </td>
       <td className="p-2 text-xs text-zinc-300 max-w-[180px] truncate" title={item.ubicacion}>{item.ubicacion}</td>
       <td className="p-2 text-xs text-zinc-300">{item.tipo_de_cara}</td>
       <td className="p-2 text-xs text-zinc-300">{item.mueble}</td>
@@ -19072,6 +19145,10 @@ export function TareaSeguimientoPage() {
               <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-orange-500/20 text-orange-400 border border-orange-500/40 rounded-full whitespace-nowrap">Re-impresión</span>
             ) : null;
           })()}
+          {/* Jos 2026-12-17 (Asana 1221633948755543): la cara reinició su flujo de arte */}
+          {item.cambio_arte === 1 && (
+            <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full whitespace-nowrap" title="Esta cara reinició su flujo de arte (Cambio de Arte)">Cambio de Arte</span>
+          )}
         </div>
       </td>
       <td className="p-2 text-xs text-zinc-300">{item.arte_aprobado || 'Sin revisar'}</td>
@@ -19930,6 +20007,29 @@ export function TareaSeguimientoPage() {
                 )}
                 {permissions.canEditGestionArtes && (
                 <div className="flex items-center gap-2">
+                  {/* Jos 2026-12-17 (Asana 1221633948755543): Cambio de Arte, solo en el
+                      sub-tab Aprobado. Reinicia el flujo de arte de las caras
+                      seleccionadas (ver handleCambioArteClick). No se bloquea por
+                      instalación activa, a diferencia de Limpiar Arte. */}
+                  {activeEstadoArteTab === 'aprobado' && (
+                    <button
+                      onClick={handleCambioArteClick}
+                      disabled={selectedInventoryIds.size === 0 || isCheckingCambioArte || cambioArteMutation.isPending}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors ${
+                        selectedInventoryIds.size > 0 && !isCheckingCambioArte && !cambioArteMutation.isPending
+                          ? 'bg-amber-900/50 hover:bg-amber-900/70 border-amber-500/30 text-amber-200'
+                          : isDark ? 'bg-zinc-800 text-zinc-500 border-zinc-700 cursor-not-allowed' : 'bg-gray-200 text-gray-400 border-gray-200 cursor-not-allowed'
+                      }`}
+                      title="Reiniciar el flujo de arte de las caras seleccionadas (regresan a Subir Artes)"
+                    >
+                      {isCheckingCambioArte || cambioArteMutation.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      {cambioArteMutation.isPending ? 'Aplicando...' : isCheckingCambioArte ? 'Verificando...' : 'Cambio de Arte'}
+                    </button>
+                  )}
                   <button
                     onClick={async () => {
                       const reservaIds = selectedInventoryItems.flatMap(item =>
@@ -20555,6 +20655,27 @@ export function TareaSeguimientoPage() {
                 )}
               </div>
               <div className="flex items-center gap-2">
+                {/* Jos 2026-12-17 (Asana 1221633948755543): Cambio de Arte también
+                    desde Validar Instalación (caras ya instaladas). */}
+                {permissions.canEditGestionArtes && (
+                  <button
+                    onClick={handleCambioArteClick}
+                    disabled={selectedInventoryIds.size === 0 || isCheckingCambioArte || cambioArteMutation.isPending}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded-lg transition-colors ${
+                      selectedInventoryIds.size > 0 && !isCheckingCambioArte && !cambioArteMutation.isPending
+                        ? 'bg-amber-900/50 hover:bg-amber-900/70 border-amber-500/30 text-amber-200'
+                        : isDark ? 'bg-zinc-800 text-zinc-500 border-zinc-700 cursor-not-allowed' : 'bg-gray-200 text-gray-400 border-gray-200 cursor-not-allowed'
+                    }`}
+                    title="Reiniciar el flujo de arte de las caras seleccionadas (regresan a Subir Artes)"
+                  >
+                    {isCheckingCambioArte || cambioArteMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    {cambioArteMutation.isPending ? 'Aplicando...' : isCheckingCambioArte ? 'Verificando...' : 'Cambio de Arte'}
+                  </button>
+                )}
                 {permissions.canEditGestionArtes && permissions.canCreateTareasGestionArtes && (
                   <button
                     onClick={handleCreateTaskClick}
@@ -22776,6 +22897,93 @@ export function TareaSeguimientoPage() {
                 className="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors disabled:opacity-50"
               >
                 {assignArteMutation.isPending ? 'Limpiando...' : 'Sí, limpiar arte'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Jos 2026-12-17 (Asana 1221633948755543): Modal de confirmación de
+          Cambio de Arte. Mismo patrón que el modal de limpiar arte: lista las
+          tareas activas que perderán las caras y pide el motivo obligatorio. */}
+      {isCambioArteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/60" onClick={() => { if (!cambioArteMutation.isPending) setIsCambioArteModalOpen(false); }} />
+          <div className="relative bg-zinc-900 border border-zinc-700 rounded-xl shadow-xl max-w-md w-full mx-4 p-6">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="p-2 bg-amber-500/20 rounded-lg">
+                <RefreshCw className="h-5 w-5 text-amber-400" />
+              </div>
+              <h3 className="text-lg font-semibold text-white">Cambio de Arte</h3>
+            </div>
+
+            <p className="text-sm text-zinc-300 mb-3">
+              Se quitará el arte actual de <span className="font-semibold text-white">{selectedInventoryItems.length} cara(s)</span> seleccionada(s).
+              Regresarán a "Subir Artes" con la etiqueta <span className="font-semibold text-amber-300">Cambio de Arte</span> para
+              iniciar de nuevo el flujo: Asignar arte, Revisión, Impresión, Recepción, Instalación y Testigo.
+            </p>
+
+            {cambioArteTareas.length > 0 ? (
+              <>
+                <p className="text-sm text-zinc-300 mb-2">
+                  Estas tareas activas perderán las caras seleccionadas (si quedan sin caras se cancelan):
+                </p>
+                <div className="bg-zinc-800 rounded-lg p-3 mb-4 max-h-40 overflow-y-auto">
+                  {cambioArteTareas.map((tarea) => (
+                    <div key={tarea.id} className="flex items-center justify-between py-2 border-b border-zinc-700 last:border-0">
+                      <div>
+                        <p className="text-sm font-medium text-white">{tarea.titulo || 'Sin título'}</p>
+                        <p className="text-xs text-zinc-400">{tarea.tipo} • {tarea.estatus}</p>
+                      </div>
+                      <span className="text-xs text-zinc-500">#{tarea.id}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="text-xs text-zinc-500 mb-4">
+                No hay tareas activas ligadas a estas caras. Las tareas ya atendidas dejarán de referenciarlas.
+              </p>
+            )}
+
+            <label className="block text-xs font-medium text-zinc-400 mb-1">
+              Motivo del cambio de arte <span className="text-red-400">*</span>
+            </label>
+            <textarea
+              value={cambioArteMotivo}
+              onChange={(e) => setCambioArteMotivo(e.target.value)}
+              rows={3}
+              maxLength={255}
+              placeholder="Ej. El cliente cambió la creatividad para esta catorcena"
+              className="w-full px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 resize-none mb-1"
+            />
+            <p className="text-[11px] text-zinc-500 mb-4">Mínimo 3 caracteres. Queda registrado en el historial de la campaña.</p>
+
+            {cambioArteError && (
+              <p className="text-sm text-red-400 mb-4">{cambioArteError}</p>
+            )}
+
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setIsCambioArteModalOpen(false)}
+                disabled={cambioArteMutation.isPending}
+                className="px-4 py-2 text-sm font-medium text-zinc-300 bg-zinc-800 hover:bg-zinc-700 rounded-lg transition-colors disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => {
+                  const reservaIds = selectedInventoryItems.flatMap(item =>
+                    item.rsv_id.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id))
+                  );
+                  if (reservaIds.length === 0 || cambioArteMotivo.trim().length < 3) return;
+                  setCambioArteError(null);
+                  cambioArteMutation.mutate({ reservaIds, motivo: cambioArteMotivo.trim() });
+                }}
+                disabled={cambioArteMutation.isPending || cambioArteMotivo.trim().length < 3 || selectedInventoryItems.length === 0}
+                className="px-4 py-2 text-sm font-medium text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {cambioArteMutation.isPending ? 'Aplicando...' : 'Sí, aplicar Cambio de Arte'}
               </button>
             </div>
           </div>
