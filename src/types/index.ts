@@ -178,6 +178,9 @@ export interface InventarioStats {
 // Solicitud - basado en tabla 'solicitud'
 export interface Solicitud {
   id: number;
+  // Jos 2026-12-17 (Asana 1216760439486661): propuesta ligada (la crea el back
+  // junto con la solicitud); habilita la Revisión Anticipada desde Solicitudes.
+  propuesta_id?: number | null;
   fecha: string;
   descripcion: string;
   presupuesto: number;

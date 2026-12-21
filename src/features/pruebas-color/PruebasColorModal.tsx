@@ -170,13 +170,16 @@ interface Props {
   // esa tarea específica automáticamente (evita que el usuario tenga que
   // navegar y clickear la tarea manualmente).
   initialTareaId?: number;
+  // Jos 2026-12-17 (Asana 1216760439486661): desde Solicitudes el header dice
+  // "Solicitud #" (la solicitud y su propuesta comparten id).
+  origen?: 'propuesta' | 'solicitud';
 }
 
 // Modal reusable de Prueba de Color. Se usa desde 3 lugares:
 // (1) listado de propuestas — sin initialScId (el usuario elige circuito).
 // (2) listado de campañas — igual, sin initialScId.
 // (3) gestión de artes (campaña con APS) — con initialScId preseleccionado.
-export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre, initialScId, initialTab, initialTareaId }: Props) {
+export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre, initialScId, initialTab, initialTareaId, origen = 'propuesta' }: Props) {
   const isDark = useThemeStore(s => s.theme) === 'dark';
   const user = useAuthStore(s => s.user);
   const queryClient = useQueryClient();
@@ -754,7 +757,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                 Revisión de Artes Anticipada
               </h3>
               <p className={`mt-0.5 text-xs ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-                Propuesta #{propuestaId}{contextoNombre ? ` · ${contextoNombre}` : ''}
+                {origen === 'solicitud' ? 'Solicitud' : 'Propuesta'} #{propuestaId}{contextoNombre ? ` · ${contextoNombre}` : ''}
               </p>
             </div>
           </div>
