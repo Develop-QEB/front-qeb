@@ -25,6 +25,7 @@ import { UserAvatar } from '../../components/ui/user-avatar';
 import { useSocketNotificaciones } from '../../hooks/useSocket';
 import { CreateSolicitudModal } from '../solicitudes/CreateSolicitudModal';
 import { AutorizacionChatModal } from '../solicitudes/AutorizacionChatModal';
+import { AutorizacionChatPanel } from '../solicitudes/AutorizacionChatPanel';
 import { autorizacionChatService } from '../../services/autorizacionChat.service';
 import { AssignInventarioModal } from '../propuestas/AssignInventarioModal';
 import { PropuestaAprobadaInfoModal } from '../../components/PropuestaAprobadaInfoModal';
@@ -2022,6 +2023,15 @@ function ApprovalModal({
   const [rechazoMotivo, setRechazoMotivo] = useState('');
   const [showRechazoInput, setShowRechazoInput] = useState(false);
   const queryClient = useQueryClient();
+  const authUser = useAuthStore((s) => s.user);
+  // Jos 2026-12-17 (Asana 1221633948953924): al atender la autorización el clic
+  // parecía no responder. Ahora la acción deja resultado/error visibles.
+  const [accionResultado, setAccionResultado] = useState<'aprobado' | 'rechazado' | null>(null);
+  const [accionError, setAccionError] = useState<string | null>(null);
+  const mensajeDeError = (err: unknown): string => {
+    const e = err as { response?: { data?: { error?: string; message?: string } }; message?: string };
+    return e?.response?.data?.error || e?.response?.data?.message || e?.message || 'No se pudo procesar la autorización. Intenta de nuevo.';
+  };
 
   const isAutorizacionTask = tarea.tipo?.includes('Autorización');
   const tipoAutorizacion = tarea.tipo?.includes('DG') ? 'dg' : tarea.tipo?.includes('DCM') ? 'dcm' : null;
@@ -2065,7 +2075,7 @@ function ApprovalModal({
 
   const idPropuesta = idPropuestaState;
 
-  const { data: carasData, refetch: refetchCaras } = useQuery({
+  const { data: carasData, refetch: refetchCaras, isLoading: carasLoading } = useQuery({
     queryKey: ['approval-modal-caras', idPropuesta],
     queryFn: () => notificacionesService.getCarasAutorizacion(idPropuesta || ''),
     enabled: !!idPropuesta,
@@ -2109,13 +2119,19 @@ function ApprovalModal({
       if (isCambioPeriodoTask) { await notificacionesService.aprobarCambioPeriodo(tarea.id); return; }
       await notificacionesService.aprobarAutorizacion(idPropuesta || '', tipoAutorizacion as 'dg' | 'dcm');
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
+      // Jos 2026-12-17: confirmación visible y cierre automático. El back ya
+      // dejó la tarea en Atendido; no hay que esperar los refetch para cerrar.
+      setAccionResultado('aprobado');
       refetchCaras();
       refetchResumen();
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
       queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       queryClient.invalidateQueries({ queryKey: ['approval-modal-historial', idPropuesta] });
       onAction();
+      window.setTimeout(() => onClose(), 1200);
     },
   });
 
@@ -2125,13 +2141,16 @@ function ApprovalModal({
       if (isCambioPeriodoTask) { await notificacionesService.rechazarCambioPeriodo(tarea.id, motivo); return; }
       await notificacionesService.rechazarAutorizacion(idPropuesta || '', motivo);
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
+      setAccionResultado('rechazado');
       setShowRechazoInput(false);
       setRechazoMotivo('');
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
       queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       onAction();
-      onClose();
+      window.setTimeout(() => onClose(), 900);
     },
   });
 
@@ -2148,6 +2167,8 @@ function ApprovalModal({
     mutationFn: async (comentario?: string): Promise<void> => {
       await notificacionesService.aprobarFiltroDg(tarea.id, comentario);
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
       setComentarioAprobacionFiltro('');
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
@@ -2160,6 +2181,8 @@ function ApprovalModal({
     mutationFn: async (motivo: string): Promise<void> => {
       await notificacionesService.rechazarFiltroDg(tarea.id, motivo);
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
       setShowRechazoInput(false);
       setRechazoMotivo('');
@@ -2171,6 +2194,14 @@ function ApprovalModal({
   });
 
   const allCaras = carasData || [];
+  // Jos 2026-12-17 (Asana 1221633948953924): mientras no llegan los circuitos
+  // el botón decía "Aprobar 0 circuitos" deshabilitado y parecía trabado.
+  const cargandoCircuitos = !!isAutorizacionTask && !isTareaIdAuth && (carasLoading || !idPropuesta);
+  const procesando = aprobarMutation.isPending || rechazarMutation.isPending || aprobarFiltroMutation.isPending || rechazarFiltroMutation.isPending;
+  // Jos 2026-11-12 (Asana 1220488881277680): el chat con el asesor se muestra
+  // aquí para DG/DCM (el back valida el permiso real por puesto).
+  const esDirectorChat = /director/i.test(authUser?.rol || '') || /director|^dg$|^dcm$/i.test(authUser?.puesto || '');
+  const mostrarChatAutorizacion = !!isAutorizacionTask && !isTareaIdAuth && !isFiltroTask && esDirectorChat;
   const carasPendientes = useMemo(() => {
     if (!carasData || !tipoAutorizacion) return [];
     if (tipoAutorizacion === 'dg') return carasData.filter(c => c.autorizacion_dg === 'pendiente');
@@ -2187,7 +2218,8 @@ function ApprovalModal({
       carasPendientes.length === 0 &&
       tarea.estatus !== 'Atendido' &&
       tarea.estatus !== 'Cancelado' &&
-      !autoFinalized
+      !autoFinalized &&
+      !accionResultado
     ) {
       setAutoFinalized(true);
       notificacionesService.marcarLeida(tarea.id).then(() => {
@@ -2196,7 +2228,7 @@ function ApprovalModal({
         onAction();
       }).catch(err => console.error('Error auto-finalizando tarea:', err));
     }
-  }, [carasData, carasPendientes, tarea.estatus, tarea.id, autoFinalized]);
+  }, [carasData, carasPendientes, tarea.estatus, tarea.id, autoFinalized, accionResultado]);
 
   const cliente = allCaras[0]?.cliente || tarea.cliente || '—';
   const creador = tarea.creador || tarea.asesor || '—';
@@ -2237,7 +2269,7 @@ function ApprovalModal({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { if (!procesando) onClose(); }} />
       {/* Mobile: modal a pantalla completa (h + w) para que se vea todo el contenido
           al rotar entre portrait/landscape sin cortar. Feedback usuario 2026-09-21.
           Jos 2026-11-10: en landscape movil 90vh ~= 315px y el body se recortaba
@@ -2245,6 +2277,15 @@ function ApprovalModal({
           viewports <lg (1024px) para no romper desktop. Tambien movemos de 90vh
           a 90dvh — mas preciso cuando teclado o barra del navegador aparecen. */}
       <div className={`relative w-full h-[100dvh] sm:h-auto max-w-4xl sm:max-h-[90dvh] max-lg:landscape:h-[100dvh] max-lg:landscape:max-h-[100dvh] max-lg:landscape:rounded-none max-lg:landscape:mx-0 mx-0 sm:mx-4 rounded-none sm:rounded-2xl ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-200'} border-0 sm:border shadow-2xl flex flex-col overflow-hidden`}>
+        {/* Jos 2026-12-17 (Asana 1221633948953924): capa de "procesando" que
+            bloquea el modal mientras el back atiende la autorización. */}
+        {procesando && (
+          <div className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 ${isDark ? 'bg-zinc-900/85' : 'bg-white/85'}`}>
+            <Loader2 className="h-9 w-9 animate-spin text-emerald-500" />
+            <p className={`text-sm font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>Procesando autorización...</p>
+            <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Un momento, no cierres esta ventana.</p>
+          </div>
+        )}
         {/* Header */}
         <div className={`p-4 sm:p-6 border-b flex-shrink-0 ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
           <div className="flex items-center justify-between mb-4 gap-3">
@@ -2480,8 +2521,24 @@ function ApprovalModal({
 
           {allCaras.length === 0 && (
             <div className={`text-center py-12 ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
-              <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Cargando circuitos...</p>
+              {cargandoCircuitos ? (
+                <>
+                  <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
+                  <p className="text-sm">Cargando circuitos...</p>
+                </>
+              ) : (
+                <p className="text-sm">Sin circuitos pendientes de autorización.</p>
+              )}
+            </div>
+          )}
+
+          {/* Jos 2026-11-12 (Asana 1220488881277680): chat DG/DCM <-> asesor dentro
+              del modal de autorización. Antes solo vivía en el modal de la
+              solicitud y en la tarea 'Autorización DG - Chat', por eso el
+              director no lo veía al atender (Jos 2026-12-14). */}
+          {mostrarChatAutorizacion && idPropuesta && (
+            <div className="mb-6">
+              <AutorizacionChatPanel idquote={idPropuesta} titulo="Chat con el asesor" />
             </div>
           )}
 
@@ -2576,17 +2633,29 @@ function ApprovalModal({
                     />
                   </div>
                 )}
+                {accionError && (
+                  <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 flex-shrink-0" />
+                    <span>{accionError}</span>
+                  </div>
+                )}
+                {accionResultado && (
+                  <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2">
+                    <CheckCircle className="h-4 w-4 flex-shrink-0" />
+                    <span>{accionResultado === 'aprobado' ? 'Autorización aprobada. Cerrando...' : 'Autorización rechazada. Cerrando...'}</span>
+                  </div>
+                )}
                 <div className="flex gap-2 sm:gap-3">
                   <button
                     onClick={() => isFiltroTask
                       ? aprobarFiltroMutation.mutate(comentarioAprobacionFiltro.trim() || undefined)
                       : aprobarMutation.mutate()}
-                    disabled={isFiltroTask
+                    disabled={!!accionResultado || (isFiltroTask
                       ? aprobarFiltroMutation.isPending
-                      : (aprobarMutation.isPending || (!isTareaIdAuth && carasPendientes.length === 0))}
+                      : (aprobarMutation.isPending || cargandoCircuitos || (!isTareaIdAuth && carasPendientes.length === 0)))}
                     className="flex-1 flex items-center justify-center gap-2 px-3 sm:px-4 py-3 rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                   >
-                    {(isFiltroTask ? aprobarFiltroMutation.isPending : aprobarMutation.isPending) ? (
+                    {(isFiltroTask ? aprobarFiltroMutation.isPending : (aprobarMutation.isPending || cargandoCircuitos)) ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <CheckCircle className="h-4 w-4" />
@@ -2598,12 +2667,12 @@ function ApprovalModal({
                           ? (aprobarMutation.isPending ? 'Autorizando...' : 'Autorizar eliminación')
                           : isCambioPeriodoTask
                             ? (aprobarMutation.isPending ? 'Autorizando...' : 'Autorizar cambio de periodo')
-                            : (aprobarMutation.isPending ? 'Aprobando...' : `Aprobar ${carasPendientes.length} circuito${carasPendientes.length !== 1 ? 's' : ''}`)}
+                            : (aprobarMutation.isPending ? 'Aprobando...' : cargandoCircuitos ? 'Cargando circuitos...' : `Aprobar ${carasPendientes.length} circuito${carasPendientes.length !== 1 ? 's' : ''}`)}
                     </span>
                   </button>
                   <button
                     onClick={() => setShowRechazoInput(true)}
-                    disabled={!isFiltroTask && !isTareaIdAuth && carasPendientes.length === 0}
+                    disabled={!!accionResultado || (!isFiltroTask && !isTareaIdAuth && carasPendientes.length === 0)}
                     className="flex items-center justify-center gap-2 px-4 sm:px-6 py-3 rounded-xl bg-red-600/20 text-red-400 text-sm font-medium hover:bg-red-600/30 border border-red-500/30 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                   >
                     <X className="h-4 w-4" />
