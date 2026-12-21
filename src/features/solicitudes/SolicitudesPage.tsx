@@ -38,6 +38,9 @@ import { leerCondiciones, leerNumeroOpcional, leerObjetoStrings, leerString, lee
 import { VistaSelector, type VistaOpcion } from '../../components/tablero/VistaSelector';
 import { loadVistaFijaModulo, saveVistaFijaModulo } from '../../lib/vistaFija';
 import { SolicitudAcciones, puedeCambiarStatusSolicitud } from './SolicitudAcciones';
+import { PruebasColorModal } from '../pruebas-color/PruebasColorModal';
+import { puedeGestionarPruebaColor } from '../../services/pruebasColor.service';
+import { useQeboohStore } from '../../store/qeboohStore';
 
 // Vistas del modulo (selector compacto + vista fija por usuario).
 type VistaSolicitudes = 'tabla' | 'tablero';
@@ -563,6 +566,8 @@ interface SolicitudRowProps {
   onAtender: (item: Solicitud) => void;
   onStatus: (item: Solicitud) => void;
   onDelete: (id: number) => void;
+  canPruebaColorPerm?: boolean;
+  onPruebaColor?: (item: Solicitud) => void;
 }
 
 const SolicitudRow = React.memo(function SolicitudRow({
@@ -578,6 +583,8 @@ const SolicitudRow = React.memo(function SolicitudRow({
   onAtender,
   onStatus,
   onDelete,
+  canPruebaColorPerm,
+  onPruebaColor,
 }: SolicitudRowProps) {
   const statusColor = getStatusColor(item.status, isDark);
   // El badge de estatus de la fila usa la misma regla que SolicitudAcciones.
@@ -677,6 +684,8 @@ const SolicitudRow = React.memo(function SolicitudRow({
           onAtender={onAtender}
           onStatus={onStatus}
           onDelete={onDelete}
+          canPruebaColorPerm={canPruebaColorPerm}
+          onPruebaColor={onPruebaColor}
         />
       </td>
     </tr>
@@ -1224,6 +1233,12 @@ export function SolicitudesPage() {
   const handleRowAtender = React.useCallback((item: Solicitud) => setAtenderSolicitud(item), []);
   const handleRowStatus = React.useCallback((item: Solicitud) => setStatusSolicitud(item), []);
   const handleRowDelete = React.useCallback((id: number) => setDeleteId(id), []);
+  // Jos 2026-12-17 (Asana 1216760439486661): Revisión de artes anticipada /
+  // prueba de color desde Solicitudes. La solicitud ya tiene su propuesta
+  // (mismo id) desde que se crea, así que se reutiliza el mismo modal.
+  const [pruebaColorSolicitud, setPruebaColorSolicitud] = useState<Solicitud | null>(null);
+  const puedePruebaColor = puedeGestionarPruebaColor(user?.rol);
+  const handleRowPruebaColor = React.useCallback((item: Solicitud) => setPruebaColorSolicitud(item), []);
 
   const cambiarVista = (v: VistaSolicitudes) => {
     setActiveView(v);
@@ -1778,6 +1793,8 @@ export function SolicitudesPage() {
                 onAtender: handleRowAtender,
                 onStatus: handleRowStatus,
                 onDelete: handleRowDelete,
+                canPruebaColorPerm: puedePruebaColor,
+                onPruebaColor: handleRowPruebaColor,
               }}
             />
           </div>
@@ -1861,6 +1878,8 @@ export function SolicitudesPage() {
                               onAtender={handleRowAtender}
                               onStatus={handleRowStatus}
                               onDelete={handleRowDelete}
+                              canPruebaColorPerm={puedePruebaColor}
+                              onPruebaColor={handleRowPruebaColor}
                             />
                           ))}
                         </React.Fragment>
@@ -1881,6 +1900,8 @@ export function SolicitudesPage() {
                           onAtender={handleRowAtender}
                           onStatus={handleRowStatus}
                           onDelete={handleRowDelete}
+                          canPruebaColorPerm={puedePruebaColor}
+                          onPruebaColor={handleRowPruebaColor}
                         />
                       ))
                     )}
@@ -2046,6 +2067,18 @@ export function SolicitudesPage() {
           queryClient.invalidateQueries({ queryKey: ['solicitudes-stats'] });
         }}
       />
+
+      {/* Jos 2026-12-17 (Asana 1216760439486661): Revisión de artes anticipada /
+          prueba de color desde Solicitudes (mismo modal de Propuestas). */}
+      {pruebaColorSolicitud && pruebaColorSolicitud.propuesta_id && (
+        <PruebasColorModal
+          isOpen={!!pruebaColorSolicitud}
+          onClose={() => setPruebaColorSolicitud(null)}
+          propuestaId={pruebaColorSolicitud.propuesta_id}
+          contextoNombre={pruebaColorSolicitud.nombre_campania || pruebaColorSolicitud.razon_social || undefined}
+          origen="solicitud"
+        />
+      )}
     </div>
   );
 }

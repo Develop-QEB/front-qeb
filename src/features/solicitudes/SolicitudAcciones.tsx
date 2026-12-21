@@ -1,4 +1,4 @@
-import { Edit2, Eye, MessageSquare, PlayCircle, Trash2 } from 'lucide-react';
+import { Edit2, Eye, MessageSquare, Paintbrush, PlayCircle, Trash2 } from 'lucide-react';
 import { Solicitud } from '../../types';
 
 // Botones de accion de una solicitud: Ver, Editar, Atender, Estatus/comentarios
@@ -26,6 +26,10 @@ export interface SolicitudAccionesProps {
   onAtender: (item: Solicitud) => void;
   onStatus: (item: Solicitud) => void;
   onDelete: (id: number) => void;
+  // Jos 2026-12-17 (Asana 1216760439486661): Revisión de artes anticipada /
+  // prueba de color desde Solicitudes (mismo modal que en Propuestas).
+  canPruebaColorPerm?: boolean;
+  onPruebaColor?: (item: Solicitud) => void;
   compact?: boolean;
 }
 
@@ -41,6 +45,8 @@ export function SolicitudAcciones({
   onAtender,
   onStatus,
   onDelete,
+  canPruebaColorPerm = false,
+  onPruebaColor,
   compact = false,
 }: SolicitudAccionesProps) {
   const isDesactivada = item.status === 'Desactivada';
@@ -51,6 +57,9 @@ export function SolicitudAcciones({
   const canAtender = isAprobada;
   const canChangeStatus = puedeCambiarStatusSolicitud(item);
   const canDelete = !isDesactivada && !isAprobada && !isAtendida;
+  // La solicitud ya trae su propuesta (mismo id) desde que se crea; sin ella
+  // no hay circuitos a los que ligar los artes.
+  const puedePruebaColor = !isDesactivada && item.status !== 'Rechazada' && !!item.propuesta_id;
 
   const btn = compact ? 'p-1.5 rounded-md' : 'p-2 rounded-lg';
   const ico = compact ? 'h-3 w-3' : 'h-3.5 w-3.5';
@@ -94,6 +103,22 @@ export function SolicitudAcciones({
           title={canAtender ? 'Atender solicitud' : 'Solo disponible para solicitudes aprobadas'}
         >
           <PlayCircle className={ico} />
+        </button>
+      )}
+
+      {/* Jos 2026-12-17 (Asana 1216760439486661): Revisión de artes anticipada /
+          prueba de color también desde Solicitudes. */}
+      {canPruebaColorPerm && onPruebaColor && (
+        <button
+          onClick={(e) => { e.stopPropagation(); if (puedePruebaColor) onPruebaColor(item); }}
+          disabled={!puedePruebaColor}
+          className={`${btn} transition-all border ${puedePruebaColor
+            ? isDark ? 'bg-fuchsia-500/10 text-fuchsia-400 hover:bg-fuchsia-500/20 hover:text-fuchsia-300 border-fuchsia-500/20 hover:border-fuchsia-500/40' : 'bg-fuchsia-50 text-fuchsia-600 hover:bg-fuchsia-100 hover:text-fuchsia-700 border-fuchsia-200 hover:border-fuchsia-300'
+            : off
+            }`}
+          title={puedePruebaColor ? 'Revisión de artes anticipada / prueba de color' : 'No disponible en este estatus'}
+        >
+          <Paintbrush className={ico} />
         </button>
       )}
 
