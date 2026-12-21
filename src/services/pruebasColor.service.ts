@@ -44,6 +44,10 @@ export interface PruebaColor {
   // Jos 2026-10-12: link externo opcional. Puede coexistir con archivo.
   enlace_externo: string | null;
   nombre_arte: string | null;
+  // Jos 2026-12-17 (Asana 1216760439486661): formato opcional del arte y
+  // archivo de referencia (solo se ve en revisión/seguimiento/corrección).
+  formato?: string | null;
+  referencia?: string | null;
   notas: string | null;
   estatus: EstatusPruebaColor;
   // Jos 2026-10-23: opcional porque los registros creados antes de la
@@ -109,6 +113,8 @@ export interface PruebaColorCarpeta {
     // enlace del cliente) trae archivo vacío y el link aquí.
     enlace_externo?: string | null;
     nombre_arte: string | null;
+    formato?: string | null;
+    referencia?: string | null;
     estatus: string;
     version: number;
   }>;
@@ -268,6 +274,8 @@ export const pruebasColorService = {
         archivo: string;
         archivo_data?: string | null;
         nombre_arte: string;
+        formato?: string | null;
+        referencia?: string | null;
       }>;
     }>;
   }): Promise<{
@@ -304,6 +312,30 @@ export const pruebasColorService = {
     }
   },
 
+  // Jos 2026-12-17 (Asana 1216760439486661): Diseño agrega un arte a la carpeta
+  // desde la tarea de Revisión; queda pendiente dentro de la misma tarea.
+  async agregarArteCarpeta(carpetaId: number, payload: { archivo: string; archivo_data?: string | null; enlace_externo?: string | null; nombre_arte: string; formato?: string | null; referencia?: string | null }): Promise<{ id: number; version: number; tarea_revision_id: number | null }> {
+    try {
+      const { data } = await api.post(`/pruebas-color/carpetas/${carpetaId}/artes`, payload);
+      if (!data.success) throw new Error(data.error || 'Error al agregar el arte');
+      return data.data;
+    } catch (err) {
+      throw extractApiError(err, 'Error al agregar el arte');
+    }
+  },
+
+  // Jos 2026-12-17: editar un arte pendiente (nombre, formato, enlace,
+  // referencia y/o reemplazar archivo) sin cambiar versión ni estatus.
+  async editarArte(pruebaId: number, payload: { nombre_arte?: string; formato?: string | null; enlace_externo?: string | null; referencia?: string | null; archivo?: string; archivo_data?: string | null }): Promise<PruebaColor> {
+    try {
+      const { data } = await api.patch(`/pruebas-color/${pruebaId}`, payload);
+      if (!data.success) throw new Error(data.error || 'Error al editar el arte');
+      return data.data as PruebaColor;
+    } catch (err) {
+      throw extractApiError(err, 'Error al editar el arte');
+    }
+  },
+
   async actualizarEnlaceClienteCarpeta(carpetaId: number, enlace_cliente: string | null): Promise<{ id: number; enlace_cliente: string | null }> {
     try {
       const { data } = await api.patch(`/pruebas-color/carpetas/${carpetaId}/enlace-cliente`, { enlace_cliente });
@@ -327,7 +359,7 @@ export const pruebasColorService = {
   // Reenviar una prueba rechazada — edita en sitio sobre la misma prueba
   // (archivo, nombre_arte, notas) y la vuelve a 'revision_artes'. Jos
   // 2026-10-12. El back crea nueva tarea de Revisión para los reviewers.
-  async reenviar(pruebaId: number, payload: { archivo: string; archivo_data?: string | null; enlace_externo?: string | null; nombre_arte?: string; notas?: string; nota_correccion?: string }): Promise<PruebaColor> {
+  async reenviar(pruebaId: number, payload: { archivo: string; archivo_data?: string | null; enlace_externo?: string | null; nombre_arte?: string; formato?: string | null; notas?: string; nota_correccion?: string }): Promise<PruebaColor> {
     try {
       const { data } = await api.post(`/pruebas-color/${pruebaId}/reenviar`, payload);
       if (!data.success) throw new Error(data.error || 'Error al reenviar prueba');

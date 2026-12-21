@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSocketPruebasColor } from '../../hooks/useSocket';
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2, Paintbrush, Search, Send, Trash2, X, Upload, FileImage, ClipboardList, Plus, Users, XCircle, Flag, ChevronRight, ExternalLink, Printer, Download } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, Loader2, Paintbrush, Search, Send, Trash2, X, Upload, FileImage, ClipboardList, Plus, Users, XCircle, Flag, ChevronRight, ExternalLink, Printer, Download, Pencil } from 'lucide-react';
 import { useThemeStore } from '../../store/themeStore';
 import { useAuthStore } from '../../store/authStore';
 import {
@@ -48,12 +48,18 @@ interface SlotArte {
   enlaceExterno: string;
   nombreArte: string;
   uploading: boolean; // flag independiente por slot para subida en paralelo
+  // Jos 2026-12-17 (Asana 1216760439486661): formato opcional (digitales
+  // mixtos) y archivo de referencia (solo revisión/seguimiento/corrección).
+  formato: string;
+  referenciaUrl: string;
+  referenciaNombre: string;
+  uploadingRef: boolean;
 }
 
 let __slotArteSeq = 0;
 function crearSlotArte(): SlotArte {
   __slotArteSeq += 1;
-  return { id: `slot-${__slotArteSeq}`, file: null, url: '', enlaceExterno: '', nombreArte: '', uploading: false };
+  return { id: `slot-${__slotArteSeq}`, file: null, url: '', enlaceExterno: '', nombreArte: '', uploading: false, formato: '', referenciaUrl: '', referenciaNombre: '', uploadingRef: false };
 }
 
 // Nombre de arte autogenerado a partir del filename. Elimina la extension
@@ -208,7 +214,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
   // Flag global: true si CUALQUIER slot (en cualquier carpeta) esta subiendo.
   const subiendoAlguno = useMemo(() => {
     for (const c of Object.values(carpetasForm)) {
-      if (c.artes.some(a => a.uploading)) return true;
+      if (c.artes.some(a => (a.uploading || a.uploadingRef))) return true;
     }
     return false;
   }, [carpetasForm]);
@@ -692,6 +698,18 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
       if (!target) return prev;
       return { ...prev, [articulo]: { ...target, artes: [...target.artes, crearSlotArte()] } };
     });
+  };
+  // Jos 2026-12-17 (Asana 1216760439486661): referencia opcional por arte.
+  const handleUploadReferencia = async (articulo: string, slotId: string, file: File) => {
+    setError(null);
+    actualizarSlot(articulo, slotId, { uploadingRef: true });
+    try {
+      const r = await uploadsService.uploadFile(file, 'pruebas-color/referencias');
+      actualizarSlot(articulo, slotId, { referenciaUrl: r.url, referenciaNombre: file.name, uploadingRef: false });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error al subir la referencia');
+      actualizarSlot(articulo, slotId, { uploadingRef: false });
+    }
   };
   const actualizarEnlaceCliente = (articulo: string, enlaceCliente: string) => {
     setCarpetasForm(prev => {
@@ -1306,6 +1324,47 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                                       </p>
                                     )}
                                   </div>
+                                  {/* Jos 2026-12-17 (Asana 1216760439486661): formato opcional
+                                      (digitales mixtos, p.ej. Parabús + Columna) y archivo de
+                                      referencia que solo se ve en revisión/seguimiento/corrección. */}
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div>
+                                      <label className={labelCls}>Formato (opcional)</label>
+                                      <input
+                                        className={inputCls}
+                                        value={slot.formato}
+                                        onChange={e => actualizarSlot(g.articulo, slot.id, { formato: e.target.value })}
+                                        placeholder="Ej. Parabús + Columna"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className={labelCls}>Referencia (opcional)</label>
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <label className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'} ${slot.uploadingRef ? 'opacity-60 cursor-not-allowed' : ''}`}>
+                                          {slot.uploadingRef ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                                          {slot.uploadingRef ? 'Subiendo...' : slot.referenciaUrl ? 'Cambiar referencia' : 'Adjuntar referencia'}
+                                          <input
+                                            type="file"
+                                            className="hidden"
+                                            disabled={slot.uploadingRef}
+                                            onChange={e => {
+                                              const f = e.target.files?.[0];
+                                              if (f) handleUploadReferencia(g.articulo, slot.id, f);
+                                              e.target.value = '';
+                                            }}
+                                          />
+                                        </label>
+                                        {slot.referenciaUrl && (
+                                          <a href={slot.referenciaUrl} target="_blank" rel="noreferrer" className={`text-xs underline truncate max-w-[200px] ${isDark ? 'text-cyan-300' : 'text-cyan-700'}`} title={slot.referenciaNombre || slot.referenciaUrl}>
+                                            {slot.referenciaNombre || 'referencia'}
+                                          </a>
+                                        )}
+                                      </div>
+                                      <p className={`text-[10px] mt-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                                        Solo se ve en revisión, seguimiento y correcciones; a biblioteca llega únicamente el arte.
+                                      </p>
+                                    </div>
+                                  </div>
                                 </div>
                               ))}
                               <button
@@ -1358,7 +1417,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                         nombre_articulo: string;
                         sc_ids: number[];
                         enlace_cliente: string | null;
-                        artes: Array<{ archivo: string; nombre_arte: string }>;
+                        artes: Array<{ archivo: string; nombre_arte: string; formato: string | null; referencia: string | null }>;
                       }> = [];
                       for (const g of carpetasAgrupadas) {
                         const c = carpetasForm[g.articulo];
@@ -1368,7 +1427,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                           setError(`Carpeta ${g.articulo}: el enlace cliente no es válido (debe iniciar con http:// o https://)`);
                           return;
                         }
-                        const artesOk: Array<{ archivo: string; nombre_arte: string }> = [];
+                        const artesOk: Array<{ archivo: string; nombre_arte: string; formato: string | null; referencia: string | null }> = [];
                         for (let i = 0; i < c.artes.length; i++) {
                           const s = c.artes[i];
                           const nombre = s.nombreArte.trim();
@@ -1383,7 +1442,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                             setError(`Carpeta ${g.articulo}, arte ${i + 1}: el nombre del arte es requerido`);
                             return;
                           }
-                          artesOk.push({ archivo: s.url || '', nombre_arte: nombre });
+                          artesOk.push({ archivo: s.url || '', nombre_arte: nombre, formato: s.formato.trim() || null, referencia: s.referenciaUrl || null });
                         }
                         // Aylin/IMU 2026-12-15 (vía Jos): se puede mandar la
                         // solicitud solo con el enlace del cliente cuando aún
@@ -1594,6 +1653,12 @@ function PruebaCard({
           <span className={`text-sm font-semibold truncate ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
             {prueba.nombre_arte || `Prueba #${prueba.id}`}
           </span>
+          {prueba.formato && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${isDark ? 'border-zinc-700 text-zinc-300' : 'border-gray-300 text-gray-600'}`} title="Formato">{prueba.formato}</span>
+          )}
+          {prueba.referencia && (
+            <a href={prueba.referencia} target="_blank" rel="noreferrer" className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${isDark ? 'text-amber-300 border-amber-500/40 hover:bg-amber-500/10' : 'text-amber-700 border-amber-300 hover:bg-amber-50'}`} title="Referencia adjunta">Ref.</a>
+          )}
         </div>
         {puedeGestionar && (
           <button
@@ -1906,6 +1971,12 @@ function SolicitudCarpetasCard({
                     <span className={`text-xs font-medium truncate flex-1 min-w-[120px] ${isDark ? 'text-zinc-100' : 'text-gray-900'}`} title={p.nombre_arte || `Prueba #${p.id}`}>
                       {p.nombre_arte || `Prueba #${p.id}`}
                     </span>
+                    {p.formato && (
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${isDark ? 'border-zinc-700 text-zinc-300' : 'border-gray-300 text-gray-600'}`} title="Formato">{p.formato}</span>
+                    )}
+                    {p.referencia && (
+                      <a href={p.referencia} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-amber-300 border-amber-500/40 hover:bg-amber-500/10' : 'text-amber-700 border-amber-300 hover:bg-amber-50'}`} title="Referencia adjunta">Ref.</a>
+                    )}
                     {p.archivo && (
                       <a href={p.archivo} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-fuchsia-300 border-fuchsia-500/40 hover:bg-fuchsia-500/10' : 'text-fuchsia-700 border-fuchsia-300 hover:bg-fuchsia-50'}`}>
                         <FileImage className="h-3 w-3" /> Ver
@@ -2084,6 +2155,12 @@ function PruebaBatchCard({
               <span className={`text-xs font-medium truncate flex-1 min-w-[120px] ${isDark ? 'text-zinc-100' : 'text-gray-900'}`} title={p.nombre_arte || `Prueba #${p.id}`}>
                 {p.nombre_arte || `Prueba #${p.id}`}
               </span>
+              {p.formato && (
+                <span className={`text-[10px] px-1.5 py-0.5 rounded border shrink-0 ${isDark ? 'border-zinc-700 text-zinc-300' : 'border-gray-300 text-gray-600'}`} title="Formato">{p.formato}</span>
+              )}
+              {p.referencia && (
+                <a href={p.referencia} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-amber-300 border-amber-500/40 hover:bg-amber-500/10' : 'text-amber-700 border-amber-300 hover:bg-amber-50'}`} title="Referencia adjunta">Ref.</a>
+              )}
               {p.archivo && (
                 <a href={p.archivo} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border shrink-0 ${isDark ? 'text-fuchsia-300 border-fuchsia-500/40 hover:bg-fuchsia-500/10' : 'text-fuchsia-700 border-fuchsia-300 hover:bg-fuchsia-50'}`}>
                   <FileImage className="h-3 w-3" /> Ver
@@ -6882,6 +6959,94 @@ function AtenderRevisionBatchModal({
     });
   };
 
+  // Jos 2026-12-17 (Asana 1216760439486661): Diseño edita un arte pendiente
+  // (nombre, formato, enlace, referencia, reemplazar archivo) o agrega artes a
+  // la carpeta activa; el arte nuevo entra a esta misma tarea y hay que
+  // marcarlo antes de finalizar.
+  const queryClientBatch = useQueryClient();
+  type EditorArteForm = { pruebaId: number; nombre: string; formato: string; enlace: string; referenciaUrl: string; referenciaNombre: string; archivoUrl: string; archivoNombre: string; subiendo: boolean; guardando: boolean; error: string | null };
+  const [editorArte, setEditorArte] = useState<EditorArteForm | null>(null);
+  type NuevoArteForm = { carpetaId: number; nombre: string; formato: string; enlace: string; archivoUrl: string; archivoNombre: string; referenciaUrl: string; referenciaNombre: string; subiendo: boolean; guardando: boolean; error: string | null };
+  const [nuevoArte, setNuevoArte] = useState<NuevoArteForm | null>(null);
+  const refrescarArtes = () => {
+    queryClientBatch.invalidateQueries({ queryKey: ['pruebas-color'] });
+    if (esMultiCarpeta) carpetasQuery.refetch();
+  };
+  const abrirEditor = (p: PruebaColor) => {
+    resetForm();
+    setNuevoArte(null);
+    setEditorArte({ pruebaId: p.id, nombre: p.nombre_arte || '', formato: p.formato || '', enlace: p.enlace_externo || '', referenciaUrl: p.referencia || '', referenciaNombre: '', archivoUrl: '', archivoNombre: '', subiendo: false, guardando: false, error: null });
+  };
+  const subirArchivoEditor = async (file: File, destino: 'archivo' | 'referencia') => {
+    setEditorArte(prev => prev ? { ...prev, subiendo: true, error: null } : prev);
+    try {
+      const r = await uploadsService.uploadFile(file, destino === 'referencia' ? 'pruebas-color/referencias' : 'pruebas-color');
+      setEditorArte(prev => prev ? (destino === 'referencia'
+        ? { ...prev, referenciaUrl: r.url, referenciaNombre: file.name, subiendo: false }
+        : { ...prev, archivoUrl: r.url, archivoNombre: file.name, subiendo: false }) : prev);
+    } catch (e) {
+      setEditorArte(prev => prev ? { ...prev, subiendo: false, error: e instanceof Error ? e.message : 'Error al subir archivo' } : prev);
+    }
+  };
+  const guardarEditor = async () => {
+    if (!editorArte) return;
+    const nombre = editorArte.nombre.trim();
+    if (!nombre) { setEditorArte({ ...editorArte, error: 'El nombre del arte es requerido' }); return; }
+    const enlace = editorArte.enlace.trim();
+    if (enlace && !esUrlValido(enlace)) { setEditorArte({ ...editorArte, error: 'El enlace no es un URL válido' }); return; }
+    try {
+      setEditorArte({ ...editorArte, guardando: true, error: null });
+      await pruebasColorService.editarArte(editorArte.pruebaId, {
+        nombre_arte: nombre,
+        formato: editorArte.formato.trim() || null,
+        enlace_externo: enlace || null,
+        referencia: editorArte.referenciaUrl || null,
+        ...(editorArte.archivoUrl ? { archivo: editorArte.archivoUrl } : {}),
+      });
+      setEditorArte(null);
+      refrescarArtes();
+    } catch (e) {
+      setEditorArte(prev => prev ? { ...prev, guardando: false, error: e instanceof Error ? e.message : 'Error al guardar' } : prev);
+    }
+  };
+  const abrirNuevoArte = (carpetaId: number) => {
+    resetForm();
+    setEditorArte(null);
+    setNuevoArte({ carpetaId, nombre: '', formato: '', enlace: '', archivoUrl: '', archivoNombre: '', referenciaUrl: '', referenciaNombre: '', subiendo: false, guardando: false, error: null });
+  };
+  const subirArchivoNuevo = async (file: File, destino: 'archivo' | 'referencia') => {
+    setNuevoArte(prev => prev ? { ...prev, subiendo: true, error: null } : prev);
+    try {
+      const r = await uploadsService.uploadFile(file, destino === 'referencia' ? 'pruebas-color/referencias' : 'pruebas-color');
+      setNuevoArte(prev => prev ? (destino === 'referencia'
+        ? { ...prev, referenciaUrl: r.url, referenciaNombre: file.name, subiendo: false }
+        : { ...prev, archivoUrl: r.url, archivoNombre: file.name, nombre: prev.nombre || sanitizeNombreArte(file.name), subiendo: false }) : prev);
+    } catch (e) {
+      setNuevoArte(prev => prev ? { ...prev, subiendo: false, error: e instanceof Error ? e.message : 'Error al subir archivo' } : prev);
+    }
+  };
+  const guardarNuevoArte = async () => {
+    if (!nuevoArte) return;
+    const nombre = nuevoArte.nombre.trim();
+    if (!nombre && !nuevoArte.archivoUrl) { setNuevoArte({ ...nuevoArte, error: 'Sube un archivo o escribe el nombre del arte' }); return; }
+    const enlace = nuevoArte.enlace.trim();
+    if (enlace && !esUrlValido(enlace)) { setNuevoArte({ ...nuevoArte, error: 'El enlace no es un URL válido' }); return; }
+    try {
+      setNuevoArte({ ...nuevoArte, guardando: true, error: null });
+      await pruebasColorService.agregarArteCarpeta(nuevoArte.carpetaId, {
+        archivo: nuevoArte.archivoUrl || '',
+        nombre_arte: nombre,
+        formato: nuevoArte.formato.trim() || null,
+        enlace_externo: enlace || null,
+        referencia: nuevoArte.referenciaUrl || null,
+      });
+      setNuevoArte(null);
+      refrescarArtes();
+    } catch (e) {
+      setNuevoArte(prev => prev ? { ...prev, guardando: false, error: e instanceof Error ? e.message : 'Error al agregar el arte' } : prev);
+    }
+  };
+
   // Jos 2026-11-27: solo imagen (JPG/PNG) o video (MP4) como reemplazo.
   const TIPOS_REEMPLAZO_PERMITIDOS = ['image/jpeg', 'image/jpg', 'image/png', 'video/mp4'];
   const EXTENSIONES_PERMITIDAS_LABEL = 'JPG, PNG o MP4';
@@ -7097,6 +7262,135 @@ function AtenderRevisionBatchModal({
     if (estatus === 'rechazada') return 'Rechazado';
     if (estatus === 'solicitada' || estatus === 'revision_artes') return 'Pendiente';
     return estatus;
+  };
+
+  // Jos 2026-12-17 (Asana 1216760439486661): editor inline de un arte y
+  // formulario para agregar un arte a la carpeta activa.
+  const inputEdCls = `w-full text-xs p-1.5 rounded border ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-100 placeholder:text-zinc-500' : 'bg-white border-gray-300 text-gray-900 placeholder:text-gray-400'}`;
+  const labelEdCls = `text-[11px] font-medium mb-1 block ${isDark ? 'text-zinc-400' : 'text-gray-600'}`;
+  const fileBtnCls = `inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border cursor-pointer ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200 hover:bg-zinc-700' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`;
+  const renderEditorArte = () => {
+    if (!editorArte) return null;
+    return (
+      <div className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-sky-500/5 border-sky-500/40' : 'bg-sky-50 border-sky-300'}`}>
+        <div className={`text-xs font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>Editar arte</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label className={labelEdCls}>Nombre del arte *</label>
+            <input className={inputEdCls} value={editorArte.nombre} onChange={e => setEditorArte(prev => prev ? { ...prev, nombre: e.target.value } : prev)} />
+          </div>
+          <div>
+            <label className={labelEdCls}>Formato (opcional)</label>
+            <input className={inputEdCls} value={editorArte.formato} onChange={e => setEditorArte(prev => prev ? { ...prev, formato: e.target.value } : prev)} placeholder="Ej. Parabús + Columna" />
+          </div>
+          <div>
+            <label className={labelEdCls}>Enlace (opcional)</label>
+            <input type="url" className={inputEdCls} value={editorArte.enlace} onChange={e => setEditorArte(prev => prev ? { ...prev, enlace: e.target.value } : prev)} placeholder="https://..." />
+          </div>
+          <div>
+            <label className={labelEdCls}>Reemplazar archivo del arte (opcional)</label>
+            <label className={fileBtnCls}>
+              <Upload className="h-3 w-3" /> {editorArte.archivoNombre || 'Subir archivo'}
+              <input type="file" className="hidden" disabled={editorArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoEditor(f, 'archivo'); e.target.value = ''; }} />
+            </label>
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelEdCls}>Referencia (solo revisión, seguimiento y corrección)</label>
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className={fileBtnCls}>
+                <Upload className="h-3 w-3" /> {editorArte.referenciaNombre || (editorArte.referenciaUrl ? 'Cambiar referencia' : 'Adjuntar referencia')}
+                <input type="file" className="hidden" disabled={editorArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoEditor(f, 'referencia'); e.target.value = ''; }} />
+              </label>
+              {editorArte.referenciaUrl && (
+                <>
+                  <a href={editorArte.referenciaUrl} target="_blank" rel="noreferrer" className={`text-[11px] underline ${isDark ? 'text-cyan-300' : 'text-cyan-700'}`}>ver referencia</a>
+                  <button type="button" onClick={() => setEditorArte(prev => prev ? { ...prev, referenciaUrl: '', referenciaNombre: '' } : prev)} className={`text-[11px] underline ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>quitar</button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+        {editorArte.subiendo && (
+          <div className={`text-[11px] inline-flex items-center gap-1 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}><Loader2 className="h-3 w-3 animate-spin" /> Subiendo archivo...</div>
+        )}
+        {editorArte.error && (
+          <div className={`text-[11px] px-2 py-1 rounded ${isDark ? 'bg-red-500/15 text-red-200 border border-red-500/30' : 'bg-red-50 text-red-700 border border-red-200'}`}>{editorArte.error}</div>
+        )}
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onClick={() => setEditorArte(null)} disabled={editorArte.guardando} className={`text-xs font-medium px-3 py-1.5 rounded border ${isDark ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800' : 'border-gray-300 text-gray-700 hover:bg-gray-100'}`}>Cancelar</button>
+          <button type="button" onClick={guardarEditor} disabled={editorArte.guardando || editorArte.subiendo} className={`inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded border ${isDark ? 'border-sky-500/60 text-sky-100 bg-sky-500/20 hover:bg-sky-500/30' : 'border-sky-400 text-sky-800 bg-sky-50 hover:bg-sky-100'} disabled:opacity-50`}>
+            {editorArte.guardando ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />} Guardar cambios
+          </button>
+        </div>
+      </div>
+    );
+  };
+  const renderAgregarArte = () => {
+    if (!puedeRevisarEfectivo || !esMultiCarpeta) return null;
+    const carpetaDestino = carpetaActiva || (carpetas.length === 1 ? carpetas[0] : null);
+    if (!carpetaDestino) {
+      return carpetas.length > 1 ? (
+        <div className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Para agregar un arte entra a la carpeta (artículo) correspondiente.</div>
+      ) : null;
+    }
+    if (!nuevoArte || nuevoArte.carpetaId !== carpetaDestino.id) {
+      return (
+        <button
+          type="button"
+          onClick={() => abrirNuevoArte(carpetaDestino.id)}
+          disabled={finalizando}
+          className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-dashed transition-colors ${isDark ? 'border-zinc-700 text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200' : 'border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-gray-700'}`}
+        >
+          <Plus className="h-3 w-3" /> Agregar arte a {carpetaDestino.nombre_articulo}
+        </button>
+      );
+    }
+    return (
+      <div className={`rounded-lg border p-3 space-y-2 ${isDark ? 'bg-fuchsia-500/5 border-fuchsia-500/40' : 'bg-fuchsia-50 border-fuchsia-300'}`}>
+        <div className={`text-xs font-semibold ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>Nuevo arte en {carpetaDestino.nombre_articulo}</div>
+        <p className={`text-[10px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Queda pendiente dentro de esta misma revisión: hay que aprobarlo o rechazarlo antes de finalizar.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label className={labelEdCls}>Archivo del arte</label>
+            <label className={fileBtnCls}>
+              <Upload className="h-3 w-3" /> {nuevoArte.archivoNombre || 'Subir archivo'}
+              <input type="file" className="hidden" disabled={nuevoArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoNuevo(f, 'archivo'); e.target.value = ''; }} />
+            </label>
+          </div>
+          <div>
+            <label className={labelEdCls}>Nombre del arte {nuevoArte.archivoUrl ? '' : '*'}</label>
+            <input className={inputEdCls} value={nuevoArte.nombre} onChange={e => setNuevoArte(prev => prev ? { ...prev, nombre: e.target.value } : prev)} placeholder="Ej. Arte v2 - versión CMYK" />
+          </div>
+          <div>
+            <label className={labelEdCls}>Formato (opcional)</label>
+            <input className={inputEdCls} value={nuevoArte.formato} onChange={e => setNuevoArte(prev => prev ? { ...prev, formato: e.target.value } : prev)} placeholder="Ej. Parabús + Columna" />
+          </div>
+          <div>
+            <label className={labelEdCls}>Enlace (opcional)</label>
+            <input type="url" className={inputEdCls} value={nuevoArte.enlace} onChange={e => setNuevoArte(prev => prev ? { ...prev, enlace: e.target.value } : prev)} placeholder="https://..." />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelEdCls}>Referencia (opcional)</label>
+            <label className={fileBtnCls}>
+              <Upload className="h-3 w-3" /> {nuevoArte.referenciaNombre || 'Adjuntar referencia'}
+              <input type="file" className="hidden" disabled={nuevoArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoNuevo(f, 'referencia'); e.target.value = ''; }} />
+            </label>
+          </div>
+        </div>
+        {nuevoArte.subiendo && (
+          <div className={`text-[11px] inline-flex items-center gap-1 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}><Loader2 className="h-3 w-3 animate-spin" /> Subiendo archivo...</div>
+        )}
+        {nuevoArte.error && (
+          <div className={`text-[11px] px-2 py-1 rounded ${isDark ? 'bg-red-500/15 text-red-200 border border-red-500/30' : 'bg-red-50 text-red-700 border border-red-200'}`}>{nuevoArte.error}</div>
+        )}
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button type="button" onClick={() => setNuevoArte(null)} disabled={nuevoArte.guardando} className={`text-xs font-medium px-3 py-1.5 rounded border ${isDark ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800' : 'border-gray-300 text-gray-700 hover:bg-gray-100'}`}>Cancelar</button>
+          <button type="button" onClick={guardarNuevoArte} disabled={nuevoArte.guardando || nuevoArte.subiendo} className={`inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded border ${isDark ? 'border-fuchsia-500/60 text-fuchsia-100 bg-fuchsia-500/20 hover:bg-fuchsia-500/30' : 'border-fuchsia-400 text-fuchsia-800 bg-fuchsia-50 hover:bg-fuchsia-100'} disabled:opacity-50`}>
+            {nuevoArte.guardando ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />} Agregar arte
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -7469,6 +7763,9 @@ function AtenderRevisionBatchModal({
                             <span className={`text-sm font-semibold truncate ${isDark ? 'text-zinc-100' : 'text-gray-900'}`}>
                               {p.nombre_arte || `Arte #${p.id}`}
                             </span>
+                            {p.formato && (
+                              <span className={`text-[10px] px-1.5 py-0.5 rounded border ${isDark ? 'border-zinc-700 text-zinc-300' : 'border-gray-300 text-gray-600'}`} title="Formato">{p.formato}</span>
+                            )}
                           </div>
                           {p.notas && (
                             <div className={`text-[11px] mt-1 whitespace-pre-wrap ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
@@ -7509,6 +7806,21 @@ function AtenderRevisionBatchModal({
                                 <ExternalLink className="h-3 w-3" /> Link
                               </a>
                             )}
+                            {p.referencia && (
+                              <a href={p.referencia} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border ${isDark ? 'text-amber-300 border-amber-500/40 hover:bg-amber-500/10' : 'text-amber-700 border-amber-300 hover:bg-amber-50'}`} title="Referencia adjunta al arte">
+                                <FileImage className="h-3 w-3" /> Referencia
+                              </a>
+                            )}
+                            {puedeRevisarEfectivo && esPendienteBD && !marcaLocal && (
+                              <button
+                                onClick={() => abrirEditor(p)}
+                                disabled={finalizando}
+                                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded border transition-colors ${isDark ? 'border-sky-500/60 text-sky-100 bg-sky-500/15 hover:bg-sky-500/25' : 'border-sky-400 text-sky-800 bg-sky-50 hover:bg-sky-100'} disabled:opacity-50`}
+                                title="Editar nombre, formato, enlace, referencia o reemplazar el archivo"
+                              >
+                                <Pencil className="h-3 w-3" /> Editar
+                              </button>
+                            )}
                             {puedeRevisarEfectivo && esPendienteEfectivo && (
                               <>
                                 <button
@@ -7545,11 +7857,19 @@ function AtenderRevisionBatchModal({
                         {renderSubForm('individual')}
                       </div>
                     )}
+                    {editorArte?.pruebaId === p.id && (
+                      <div className="mt-2 ml-4">
+                        {renderEditorArte()}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
+
+          {/* Jos 2026-12-17 (Asana 1216760439486661): Diseño agrega artes a la carpeta activa. */}
+          {renderAgregarArte()}
 
           {/* Sub-form masivo (al final de la lista) */}
           {renderSubForm('masivo')}
