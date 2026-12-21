@@ -484,6 +484,10 @@ export interface TareaStats {
 export interface ComentarioTarea {
   id: number;
   tarea_id?: number;
+  // Jos 2026-12-17 (Asana 1216760439486661): bitácora compartida — de qué
+  // tarea de la cadena viene el comentario (revisión, corrección, seguimiento).
+  tarea_tipo?: string | null;
+  tarea_titulo?: string | null;
   usuario_id?: number;
   autor_id?: number;
   autor_nombre?: string;

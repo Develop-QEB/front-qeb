@@ -3754,7 +3754,9 @@ function TaskDrawer({
           <div className="flex items-center justify-between mb-4">
             <h3 className={`text-xs font-medium ${isDark ? 'text-zinc-500' : 'text-gray-400'} uppercase tracking-wider flex items-center gap-2`}>
               <MessageSquare className="h-3.5 w-3.5" />
-              Comentarios
+              {/* Jos 2026-12-17 (Asana 1216760439486661): en las tareas de artes la
+                  sección es una bitácora compartida por toda la cadena. */}
+              {['Revisión de artes', 'Revision de artes', 'Corrección', 'Correccion', 'Seguimiento Prueba de color', 'Prueba de Color'].includes(tarea.tipo || '') ? 'Bitácora' : 'Comentarios'}
               {tarea.comentarios && tarea.comentarios.length > 0 && (
                 <span className={`px-1.5 py-0.5 rounded-full ${isDark ? 'bg-zinc-800 text-zinc-400' : 'bg-gray-100 text-gray-500'} text-[10px]`}>
                   {tarea.comentarios.length}
@@ -3778,6 +3780,14 @@ function TaskDrawer({
                         <div className="flex items-center gap-2 mb-1">
                           <span className={`text-xs font-medium ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>{autorNombre}</span>
                           <span className={`text-[10px] ${isDark ? 'text-zinc-600' : 'text-gray-400'}`}>{formatDate(c.fecha)}</span>
+                          {c.tarea_id && c.tarea_id !== tarea.id && (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded-full ${isDark ? 'bg-indigo-500/15 text-indigo-300' : 'bg-indigo-50 text-indigo-700'}`}
+                              title={c.tarea_titulo || `Tarea #${c.tarea_id}`}
+                            >
+                              {c.tarea_tipo || 'Tarea vinculada'}
+                            </span>
+                          )}
                         </div>
                         <LinkifiedText
                           text={c.contenido}
