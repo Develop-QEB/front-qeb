@@ -754,27 +754,61 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
   const canEditCliente = permissions.canEditClienteEnFormularios;
 
   // Toast notification state
-  const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' | 'warning' }>({
+  const [toast, setToast] = useState<{ show: boolean; message: string; type: 'success' | 'error' | 'warning'; persist?: boolean }>({
     show: false,
     message: '',
     type: 'success'
   });
 
-  // Auto-dismiss toast after 5 seconds
+  // Auto-dismiss toast after 5 seconds (salvo los `persist`, que se quedan
+  // hasta que el usuario los cierre o aparezca otro aviso).
   useEffect(() => {
-    if (toast.show) {
+    if (toast.show && !toast.persist) {
       const timer = setTimeout(() => setToast(prev => ({ ...prev, show: false })), 5000);
       return () => clearTimeout(timer);
     }
-  }, [toast.show]);
+  }, [toast.show, toast.persist, toast.message]);
 
   // Helper to show toast
-  const showToast = (message: string, type: 'success' | 'error' | 'warning' = 'success') => {
-    setToast({ show: true, message, type });
+  const showToast = (message: string, type: 'success' | 'error' | 'warning' = 'success', persist = false) => {
+    setToast({ show: true, message, type, persist });
+  };
+
+  // Error al guardar (crear/editar). Antes el alta no tenía onError: si la
+  // petición fallaba o se cortaba, no salía nada, el botón se reactivaba y el
+  // usuario volvía a dar clic (riesgo de solicitudes repetidas).
+  // Si NO hubo respuesta del servidor (red caída) o el servidor cortó por
+  // tiempo (502/503/504), el guardado pudo haberse completado igual: no decimos
+  // "falló", pedimos revisar el listado antes de reintentar y lo refrescamos.
+  const avisarErrorGuardado = (err: unknown, accion: 'crear' | 'actualizar') => {
+    const e = err as { response?: { status?: number; data?: { error?: string; code?: string } }; message?: string };
+    const status = e?.response?.status;
+    const sinConfirmar = !e?.response || status === 502 || status === 503 || status === 504;
+    if (sinConfirmar && e?.response?.data?.code !== 'MAINTENANCE') {
+      queryClient.invalidateQueries({ queryKey: ['solicitudes'] });
+      queryClient.invalidateQueries({ queryKey: ['solicitudes-stats'] });
+      showToast(
+        accion === 'crear'
+          ? 'No pudimos confirmar si la solicitud se creó. Antes de intentar de nuevo, revisa el listado de solicitudes: puede que ya esté ahí.'
+          : 'No pudimos confirmar si los cambios se guardaron. Antes de intentar de nuevo, vuelve a abrir la solicitud y revisa.',
+        'warning',
+        true,
+      );
+      return;
+    }
+    showToast(
+      e?.response?.data?.error || e?.message || (accion === 'crear' ? 'No se pudo crear la solicitud' : 'No se pudo actualizar la solicitud'),
+      'error',
+      true,
+    );
   };
 
   // Prevent double-submit (covers async file upload gap before mutation starts)
   const isSubmittingRef = useRef(false);
+  // El botón debe decir "Creando..." desde el primer clic: la subida del
+  // archivo y la búsqueda del cliente corren ANTES de la mutación, y en ese
+  // tramo isPending sigue en false (el botón no cambiaba y parecía trabado).
+  const [preparandoEnvio, setPreparandoEnvio] = useState(false);
   const circuitFormRef = useRef<HTMLDivElement>(null);
   const circuitTableRef = useRef<HTMLDivElement>(null);
   const editFormPopulatedRef = useRef(false);
@@ -2118,6 +2152,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       onClose();
       resetForm();
     },
+    onError: (err: unknown) => avisarErrorGuardado(err, 'crear'),
     onSettled: () => { isSubmittingRef.current = false; },
   });
 
@@ -2143,10 +2178,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     // Feedback 2026-08-27: sin onError el 400 del back se comia en silencio.
     // Como la Nota de Direccion se crea antes del update (handleNotaDireccionConfirm),
     // el usuario percibia "guardo pero no avanzo" — ahora al menos ve el motivo.
-    onError: (err: any) => {
-      const msg = err?.response?.data?.error || err?.message || 'No se pudo actualizar la solicitud';
-      showToast(msg, 'error');
-    },
+    onError: (err: any) => avisarErrorGuardado(err, 'actualizar'),
     onSettled: () => { isSubmittingRef.current = false; },
   });
 
@@ -2190,6 +2222,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     isSubmittingRef.current = true;
     if (invalidCaras.length > 0) {
       showToast('Hay circuitos con catorcenas fuera del rango de campaña. Corrígelos antes de guardar.', 'error');
+      isSubmittingRef.current = false;
       return;
     }
 
@@ -2214,6 +2247,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     }
 
     // Si hay archivo nuevo (File), subirlo primero a Spaces
+    setPreparandoEnvio(true);
     let archivoUrl = archivo;
     if (archivoFile) {
       try {
@@ -2222,6 +2256,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       } catch (err) {
         showToast('Error al subir el archivo', 'error');
         isSubmittingRef.current = false;
+        setPreparandoEnvio(false);
         return;
       }
     }
@@ -2236,8 +2271,11 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     } catch (err) {
       showToast(`No se pudo resolver cliente para CUIC ${selectedCuic.CUIC}. Verifica que exista en la tabla de clientes local.`, 'error');
       isSubmittingRef.current = false;
+      setPreparandoEnvio(false);
       return;
     }
+    // A partir de aquí el estado "ocupado" lo lleva la mutación (isPending).
+    setPreparandoEnvio(false);
 
     const data = {
       cliente_id: resolvedClienteId,
@@ -4760,11 +4798,11 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={(isEditMode ? updateMutation.isPending : createMutation.isPending) || !selectedCuic || caras.length === 0 || selectedAsignados.length === 0 || invalidCaras.length > 0}
+              disabled={preparandoEnvio || (isEditMode ? updateMutation.isPending : createMutation.isPending) || !selectedCuic || caras.length === 0 || selectedAsignados.length === 0 || invalidCaras.length > 0}
               className={`px-6 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium hover:bg-emerald-700 ${isDark ? 'disabled:bg-zinc-700 disabled:text-zinc-500' : 'disabled:bg-gray-200 disabled:text-gray-400'} transition-colors flex items-center gap-2`}
               title={selectedAsignados.length === 0 ? 'Debes asignar al menos un usuario' : undefined}
             >
-              {(isEditMode ? updateMutation.isPending : createMutation.isPending) ? (
+              {(preparandoEnvio || (isEditMode ? updateMutation.isPending : createMutation.isPending)) ? (
                 <>
                   <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" />
                   {isEditMode ? 'Guardando...' : 'Creando...'}

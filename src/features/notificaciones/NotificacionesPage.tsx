@@ -2029,7 +2029,13 @@ function ApprovalModal({
   const [accionResultado, setAccionResultado] = useState<'aprobado' | 'rechazado' | null>(null);
   const [accionError, setAccionError] = useState<string | null>(null);
   const mensajeDeError = (err: unknown): string => {
-    const e = err as { response?: { data?: { error?: string; message?: string } }; message?: string };
+    const e = err as { response?: { status?: number; data?: { error?: string; message?: string } }; message?: string };
+    // Sin respuesta del servidor (red) o corte por tiempo (502/503/504): la
+    // autorización pudo haberse guardado igual. No decir "falló": pedir revisar.
+    const status = e?.response?.status;
+    if (!e?.response || status === 502 || status === 503 || status === 504) {
+      return 'No pudimos confirmar si la autorización se guardó. Cierra esta ventana y revisa la tarea antes de intentar de nuevo.';
+    }
     return e?.response?.data?.error || e?.response?.data?.message || e?.message || 'No se pudo procesar la autorización. Intenta de nuevo.';
   };
 
@@ -2682,6 +2688,12 @@ function ApprovalModal({
               </>
             ) : (
               <div className="space-y-3">
+                {accionError && (
+                  <div className="px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 flex-shrink-0" />
+                    <span>{accionError}</span>
+                  </div>
+                )}
                 <textarea
                   value={rechazoMotivo}
                   onChange={(e) => setRechazoMotivo(e.target.value)}
