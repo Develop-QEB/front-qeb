@@ -3022,15 +3022,33 @@ export function esAsesorComercial(rol?: string | null): boolean {
 }
 
 /**
- * Roles que pueden ver y usar la BD UDC (aeropuerto AICM): los roles de
- * Aeropuerto + Admin/DEV. Vía Pública, Plazas y el resto NO ven UDC.
- * Se usa para `canVerUDC` (pestaña UDC en Clientes, filtro UDC en Solicitudes, etc.).
+ * Roles que pueden ver y usar la BD UDC (aeropuerto AICM): pestaña UDC en
+ * Clientes, filtro UDC en Solicitudes/Campañas y opción UDC al crear solicitud.
+ *
+ * Decisión Jos 2026-12-23 (reestructura Comercial 2027): UDC deja de ser
+ * exclusiva de Aeropuerto. Toda el área comercial usa las 3 bases (CIMU, TRADE
+ * y UDC) sin restricción, porque las autorizaciones ya no se enrutan por base
+ * sino por red/equipo. El back NO filtra UDC por rol, así que esta lista es el
+ * único candado. Fuera quedan tráfico, operaciones, diseño, facturación, BI, TI
+ * y mercadotecnia (no se pidió abrirles UDC); extenderlo es agregar el rol aquí.
  */
 export const ROLES_UDC: string[] = [
+  // Aeropuerto — ya tenían UDC.
   'Director Comercial Aeropuerto',
   'Gerente Comercial Aeropuerto',
   'Asesor Comercial Aeropuerto',
   'Analista de Aeropuerto',
+  // Área comercial (Jos 2026-12-23) — ahora también usan UDC.
+  'Asesor Comercial',
+  'Asesor Analista',
+  'Analista de Servicio al Cliente',
+  'Jefe Digital Comercial',
+  'Gerente Comercial',
+  'Gerente Comercial Vía Pública',
+  'Gerente Comercial Plazas',
+  'Director Comercial',
+  'Director Comercial General',
+  // Admin del sistema.
   'Administrador',
   'DEV',
 ];
