@@ -826,6 +826,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
 
   // Asignados
   const [selectedAsignados, setSelectedAsignados] = useState<UserOption[]>([]);
+  // Director de autorización elegido a mano (Opción 1, reestructura 2027): fallback
+  // para la autorización DCM cuando el asesor no tiene red con director asignado.
+  const [directorDcmId, setDirectorDcmId] = useState<number | null>(null);
 
   // Campaign data
   const [nombreCampania, setNombreCampania] = useState('');
@@ -915,6 +918,22 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     queryFn: () => solicitudesService.getUsers(undefined, true),
     enabled: isOpen,
   });
+
+  // Todos los Directores Comerciales (SIN filtro de equipo) para el select
+  // "Director de autorización" del Resumen: fallback de la autorización DCM
+  // cuando el asesor no tiene red con director (Opción 1, reestructura 2027).
+  const { data: todosUsuarios } = useQuery({
+    queryKey: ['solicitudes-users', 'all-for-director-dcm'],
+    queryFn: () => solicitudesService.getUsers(undefined, false),
+    enabled: isOpen,
+  });
+  const directoresDcm = useMemo(() => {
+    const norm = (s?: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    return (todosUsuarios || []).filter(u => {
+      const r = norm(u.user_role || u.puesto);
+      return r === 'director comercial' || r === 'direccion comercial';
+    });
+  }, [todosUsuarios]);
 
   // Fetch inventory filters
   const { data: inventarioFilters } = useQuery({
@@ -1194,6 +1213,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       } else {
         setSelectedAsignados([]);
       }
+      setDirectorDcmId(null);
       setNombreCampania('');
       setDescripcion('');
       setNotas('');
@@ -1242,6 +1262,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       setRestoredFromDraft(false);
       setSelectedCuic(null);
       setSelectedAsignados([]);
+      setDirectorDcmId(null);
       setNombreCampania('');
       setDescripcion('');
       setNotas('');
@@ -2191,6 +2212,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     setStep(1);
     setSelectedCuic(null);
     setSelectedAsignados([]);
+    setDirectorDcmId(null);
     setNombreCampania('');
     setDescripcion('');
     setNotas('');
@@ -2298,6 +2320,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       notas,
       articulo: caras[0]?.articulo.ItemCode || '',
       asignados: selectedAsignados.map(u => ({ id: u.id, nombre: u.nombre })),
+      // Fallback manual de autorización DCM: el back solo lo aplica si el asesor
+      // no tiene red con director (Opción 1, reestructura 2027).
+      director_dcm_id: directorDcmId,
       fecha_inicio: fechaInicio,
       fecha_fin: fechaFin,
       tipo_periodo: tipoPeriodo,
@@ -4709,6 +4734,24 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
                     </span>
                   ))}
                 </div>
+              </div>
+
+              {/* Director de autorización (fallback DCM cuando el asesor no tiene red) */}
+              <div className={`p-4 ${isDark ? 'bg-zinc-800/30 border-zinc-700/50' : 'bg-gray-50 border-gray-200'} rounded-xl border`}>
+                <h3 className={`text-sm font-semibold ${isDark ? 'text-zinc-400' : 'text-gray-500'} mb-1`}>Director de autorización (opcional)</h3>
+                <p className={`text-xs ${isDark ? 'text-zinc-500' : 'text-gray-400'} mb-3`}>
+                  Solo se usa si el asesor no tiene una red asignada. Si la tiene, la autorización DCM se enruta a su director automáticamente.
+                </p>
+                <select
+                  value={directorDcmId ?? ''}
+                  onChange={(e) => setDirectorDcmId(e.target.value ? Number(e.target.value) : null)}
+                  className={`w-full px-4 py-2 rounded-xl border text-sm ${isDark ? 'bg-zinc-800 border-zinc-700 text-white' : 'bg-gray-100 border-gray-200 text-gray-900'}`}
+                >
+                  <option value="">— Automático (por red del asesor) —</option>
+                  {directoresDcm.map(d => (
+                    <option key={d.id} value={d.id}>{d.nombre}</option>
+                  ))}
+                </select>
               </div>
 
               {/* File upload */}
