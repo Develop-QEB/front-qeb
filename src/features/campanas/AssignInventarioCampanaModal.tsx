@@ -123,7 +123,7 @@ interface CaraItem {
   anio_fin?: number;
   autorizacion_dg?: string;
   autorizacion_dcm?: string;
-  // Cara con una tarea de eliminación abierta (autorización de Gerencia) → badge "Pend. Ger. (elim.)".
+  // Cara con una tarea de eliminación abierta (autorización de Dirección Comercial) → badge "Pend. DCM (elim.)".
   pendiente_eliminacion?: boolean;
   // Cara con una tarea de CAMBIO DE PERIODO abierta (autorización de Gerencia) → badge
   // "Pend. Ger. (periodo)". El circuito sigue en su periodo original hasta aprobar.
@@ -10212,10 +10212,10 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                                         {dcmDisplay === 'pendiente' && dgDisplay !== 'rechazado' && (
                                           <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-amber-500/20 text-amber-300' : 'bg-amber-100 text-amber-700'}`}>Pend. {esUDC ? 'DCA' : 'DCM'}</span>
                                         )}
-                                        {/* Eliminación pendiente de autorización de Gerencia — la cara sigue
+                                        {/* Eliminación pendiente de autorización de Dirección Comercial — la cara sigue
                                             viva hasta que el Gerente apruebe el borrado. */}
                                         {cara.pendiente_eliminacion && (
-                                          <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-red-500/20 text-red-300' : 'bg-red-100 text-red-700'}`} title="Eliminación pendiente de autorización de Gerencia">Pend. Ger. (elim.)</span>
+                                          <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-red-500/20 text-red-300' : 'bg-red-100 text-red-700'}`} title="Eliminación pendiente de autorización de Dirección Comercial">Pend. DCM (elim.)</span>
                                         )}
                                         {/* Cambio de periodo pendiente de autorización de Gerencia — el circuito
                                             sigue en su periodo original hasta que el Gerente apruebe. */}
@@ -11156,7 +11156,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
           // guardar, nada se envió.
           setPendingEliminaciones(prev => [...prev, { caraIds: ids, motivo: texto }]);
           setDeleteNota({ open: false, caraIds: [] });
-          // Optimista (solo visual): badge "Pend. Ger. (elim.)" mientras tanto.
+          // Optimista (solo visual): badge "Pend. DCM (elim.)" mientras tanto.
           setCaras(prev => prev.map(c => (c.id && ids.includes(c.id)) ? { ...c, pendiente_eliminacion: true } : c));
         }}
       />

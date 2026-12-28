@@ -2335,7 +2335,7 @@ function ApprovalModal({
         <div className={`px-3 sm:px-6 py-2 sm:py-4 border-b ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
           <div className="grid grid-cols-3 md:grid-cols-5 gap-1.5 sm:gap-3">
             {/* Stats de tarifa (Aprobadas / Pend. DG) — no aplican a eliminación (esa
-                va a Gerencia y es sobre circuitos puntuales, no aprobación de caras). */}
+                va a Dirección Comercial y es sobre circuitos puntuales, no aprobación de caras). */}
             {resumenData && !isTareaIdAuth && (
               <>
                 <div className="px-1.5 py-1 sm:p-2 rounded-md sm:rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-center">
