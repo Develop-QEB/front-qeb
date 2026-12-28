@@ -2241,6 +2241,14 @@ function ApprovalModal({
 
   const cliente = allCaras[0]?.cliente || tarea.cliente || '—';
   const creador = tarea.creador || tarea.asesor || '—';
+  // Motivo que escribió el asesor al pedir la eliminación: vive en la
+  // descripción de la tarea ("Motivo de eliminación: …").
+  const motivoEliminacion = useMemo(() => {
+    if (!isEliminacionTask) return '';
+    const texto = String((tarea as { descripcion?: string | null }).descripcion || tarea.mensaje || '');
+    const m = texto.match(/Motivo de eliminación:\s*([\s\S]*?)(?:\n\s*\nCircuitos a eliminar:|$)/);
+    return m ? m[1].trim() : '';
+  }, [isEliminacionTask, tarea]);
   const origen = tarea.contenido === 'campana' ? 'Campaña' : tarea.contenido === 'propuesta' ? 'Propuesta' : tarea.contenido === 'solicitud' ? 'Solicitud' : '—';
 
   const catorcenaGroups = useMemo(() => {
@@ -2382,6 +2390,11 @@ function ApprovalModal({
                 Se solicita ELIMINAR {totalAEliminar} circuito(s) de esta campaña
               </span>
             </div>
+            {motivoEliminacion && (
+              <div className={`mb-2 text-xs sm:text-sm whitespace-pre-line ${isDark ? 'text-red-100' : 'text-red-900'}`}>
+                <span className="font-semibold">Motivo: </span>{motivoEliminacion}
+              </div>
+            )}
             {carasAEliminar.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {carasAEliminar.map(c => (
