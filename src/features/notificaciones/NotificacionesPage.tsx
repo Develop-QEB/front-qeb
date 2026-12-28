@@ -2043,7 +2043,10 @@ function ApprovalModal({
   const tipoAutorizacion = tarea.tipo?.includes('DG') ? 'dg' : tarea.tipo?.includes('DCM') ? 'dcm' : null;
   // Autorización de ELIMINACIÓN de circuitos (campañas): aprobar = borrar, rechazar
   // = no borrar + motivo. Va por tareaId (endpoint dedicado), no por idquote.
-  const isEliminacionTask = tarea.tipo === 'Autorización Eliminación' || tarea.tipo === 'Filtro Autorización Eliminación';
+  // Copia de SOLO LECTURA para el Director Comercial General (reestructura 2027):
+  // ve la misma autorización de eliminación pero sin aprobar/rechazar.
+  const isSoloLecturaTask = tarea.tipo === 'Autorización Eliminación (Solo lectura)';
+  const isEliminacionTask = tarea.tipo === 'Autorización Eliminación' || tarea.tipo === 'Filtro Autorización Eliminación' || isSoloLecturaTask;
   // Autorización de CAMBIO DE PERIODO (campañas): aprobar = mover el circuito al
   // periodo nuevo, rechazar = dejarlo en el original + motivo. Va por tareaId.
   const isCambioPeriodoTask = tarea.tipo === 'Autorización Cambio Periodo' || tarea.tipo === 'Filtro Autorización Cambio Periodo';
@@ -2619,7 +2622,12 @@ function ApprovalModal({
         </div>
 
         {/* Footer con acciones */}
-        {isAutorizacionTask && tarea.estatus !== 'Atendido' && tarea.estatus !== 'Cancelado' && (
+        {isSoloLecturaTask && (
+          <div className={`p-4 sm:p-6 border-t flex-shrink-0 text-xs sm:text-sm ${isDark ? 'border-zinc-800 text-zinc-400' : 'border-gray-200 text-gray-500'}`}>
+            Solo lectura: esta eliminación la autoriza la Dirección Comercial de la red del asesor. Te llega para tu conocimiento.
+          </div>
+        )}
+        {isAutorizacionTask && !isSoloLecturaTask && tarea.estatus !== 'Atendido' && tarea.estatus !== 'Cancelado' && (
           <div className={`p-4 sm:p-6 max-lg:landscape:py-2 max-lg:landscape:px-3 border-t flex-shrink-0 ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
             {!showRechazoInput ? (
               <>
@@ -3147,7 +3155,7 @@ function TaskDrawer({
           )}
 
           {/* Botón Ir a ver (oculto para directores en tareas de autorización) */}
-          {canNavigate && onNavigate && !(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && (
+          {canNavigate && onNavigate && !(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial General', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && (
             <button
               onClick={handleNavigate}
               className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white text-sm font-medium hover:from-purple-500 hover:to-pink-500 transition-all hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-purple-500/20"
@@ -3158,7 +3166,7 @@ function TaskDrawer({
           )}
 
           {/* Botón Revisar y Autorizar para directores (visible incluso en finalizadas) */}
-          {isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '') && tarea.estatus !== 'Cancelado' && onOpenApprovalModal && (
+          {isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial General', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '') && tarea.estatus !== 'Cancelado' && onOpenApprovalModal && (
             <button
               onClick={() => onOpenApprovalModal()}
               className={`mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition-all hover:scale-[1.02] active:scale-[0.98] ${
@@ -3168,7 +3176,7 @@ function TaskDrawer({
               }`}
             >
               <ShieldCheck className="h-4 w-4" />
-              {tarea.estatus === 'Atendido' ? 'Ver Autorización' : 'Revisar y Autorizar'}
+              {tarea.tipo === 'Autorización Eliminación (Solo lectura)' ? 'Ver autorización (solo lectura)' : tarea.estatus === 'Atendido' ? 'Ver Autorización' : 'Revisar y Autorizar'}
             </button>
           )}
 
@@ -3762,7 +3770,7 @@ function TaskDrawer({
         )}
 
         {/* Comentarios (oculto para directores en tareas de autorización) */}
-        {!(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && <div className={`p-5 border-t ${isDark ? 'border-zinc-800/50' : 'border-gray-200'}`}>
+        {!(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial General', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && <div className={`p-5 border-t ${isDark ? 'border-zinc-800/50' : 'border-gray-200'}`}>
           <div className="flex items-center justify-between mb-4">
             <h3 className={`text-xs font-medium ${isDark ? 'text-zinc-500' : 'text-gray-400'} uppercase tracking-wider flex items-center gap-2`}>
               <MessageSquare className="h-3.5 w-3.5" />
