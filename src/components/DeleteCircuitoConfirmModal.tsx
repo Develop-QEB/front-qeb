@@ -13,6 +13,8 @@ interface DeleteCircuitoConfirmModalProps {
   tienePareja: boolean;
   /** Si se define y es > 1, el modal muestra un resumen de borrado masivo de N circuitos */
   count?: number;
+  /** Texto bajo el título. Por defecto "Esta acción no se puede deshacer". */
+  subtitulo?: string;
 }
 
 export function DeleteCircuitoConfirmModal({
@@ -26,6 +28,7 @@ export function DeleteCircuitoConfirmModal({
   tieneReservas,
   tienePareja,
   count,
+  subtitulo = 'Esta acción no se puede deshacer',
 }: DeleteCircuitoConfirmModalProps) {
   const isDark = useThemeStore((s) => s.theme) === 'dark';
   if (!isOpen) return null;
@@ -53,7 +56,7 @@ export function DeleteCircuitoConfirmModal({
                 {plural ? 'Eliminar circuitos' : 'Eliminar circuito'}
               </h3>
               <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-                Esta acción no se puede deshacer
+                {subtitulo}
               </p>
             </div>
           </div>

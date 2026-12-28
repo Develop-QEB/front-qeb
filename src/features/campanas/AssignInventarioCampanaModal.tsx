@@ -10595,6 +10595,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
         tieneReservas={deleteCircuitoModal.tieneReservas}
         tienePareja={deleteCircuitoModal.tienePareja}
         count={deleteCircuitoModal.count}
+        subtitulo="Si el circuito ya estaba guardado, se enviará a autorización de Dirección Comercial"
       />
       {/* Toast Notification */}
       {toastJSX}

@@ -46,7 +46,7 @@ export function NuevaNotaDireccionModal({ isOpen, onCancel, onConfirm, contexto,
         btn: 'bg-red-600 hover:bg-red-700',
         titulo: 'Motivo de eliminación',
         label: 'Motivo de la eliminación',
-        placeholder: '¿Por qué se elimina este circuito? (lo verá el Gerente y Dirección)',
+        placeholder: '¿Por qué se elimina este circuito? (lo verá la Dirección Comercial)',
         footer: 'Se enviará junto con la solicitud de eliminación.',
         btnLabel: 'Solicitar eliminación',
       }
