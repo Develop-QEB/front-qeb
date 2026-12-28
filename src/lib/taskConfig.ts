@@ -203,6 +203,12 @@ export const TIPO_CONFIG = {
     border: 'border-red-500/30',
     icon: Trash2
   },
+  'Autorización Eliminación (Solo lectura)': {
+    color: 'text-red-400',
+    bg: 'bg-red-500/20',
+    border: 'border-red-500/30',
+    icon: Trash2
+  },
   'Autorización Eliminación': {
     color: 'text-red-400',
     bg: 'bg-red-500/20',
