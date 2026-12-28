@@ -956,6 +956,11 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
   // agregó EN ESTA sesión (aunque ya tenga id por haber reservado) y aún no se
   // "guarda" formalmente — la auth de eliminación solo aplica a lo ya guardado.
   const originalCaraIdsRef = useRef<Set<number>>(new Set());
+  // Jos 2026-12-28 (propuesta 82531): hubo circuitos agregados en esta sesión
+  // (createCara con deferAuth, sin tarea de autorización todavía). Al Guardar
+  // se manda el bulk aunque no haya modificados para que el back evalúe los
+  // pendientes y cree la tarea.
+  const carasNuevasSesionRef = useRef(false);
   const originalIdsCapturedRef = useRef(false);
   // Campaña para la que se capturó el set original. Si cambia la campaña con el
   // modal abierto, se re-captura (evita arrastrar ids de otra campaña, que hacía
@@ -3332,6 +3337,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
             // Create a new BF row in DB (needs a DB id to tie reservas later)
             const bfData = buildBfCaraData(articuloBf.ItemCode, bfCount, grupoRtBf);
             const createdBf = await campanasService.createCara(campana!.id, { ...udcTarifaBd(bfData), deferAuth: true } as any);
+            carasNuevasSesionRef.current = true;
             createdBfIdForRollback = createdBf.id;
             createdBfItem = {
               localId: `cara-${createdBf.id}`,
@@ -3568,6 +3574,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
           const bfCount = newCara.bonificacion || 0;
           const bfData = buildBfCaraData(articuloBf.ItemCode, bfCount, grupoRtBf);
           const createdBf = await campanasService.createCara(campana!.id, { ...udcTarifaBd(bfData), deferAuth: true } as any);
+          carasNuevasSesionRef.current = true;
           createdBfIdForRollback = createdBf.id;
           newBfItem = {
             localId: `cara-${createdBf.id}`,
@@ -3603,6 +3610,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
 
         // Create RT cara after BF (so backend auth lookup finds BF pair)
         const createdCara = await campanasService.createCara(campana!.id, { ...udcTarifaBd(rtCaraData), deferAuth: true } as any);
+        carasNuevasSesionRef.current = true;
         // UDC: el back auto-reserva las pantallas del artículo al crear → refrescar reservas.
         if (esUDC) queryClient.invalidateQueries({ queryKey: ['campana-reservas-modal', campana!.id] });
         const newRtItem: CaraItem = {
@@ -3744,8 +3752,11 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
     const hasBitacoraChanges = bitacoraRef.current?.hasPending() === true;
     const hasEliminaciones = pendingEliminaciones.length > 0;
     const hasNotaDireccion = !!pendingNotaDireccionRef.current;
+    // Jos 2026-12-28 (propuesta 82531): circuitos nuevos de la sesión cuentan
+    // como cambio para que el guardado dispare su autorización.
+    const hayCarasNuevas = carasNuevasSesionRef.current;
 
-    if (!hasCampanaChanges && !hasCaraChanges && !hasBitacoraChanges && !hasEliminaciones && !hasNotaDireccion) {
+    if (!hasCampanaChanges && !hasCaraChanges && !hasBitacoraChanges && !hasEliminaciones && !hasNotaDireccion && !hayCarasNuevas) {
       showToast('No hay cambios pendientes', 'info');
       return;
     }
@@ -3865,8 +3876,10 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
         messages.push('Campaña actualizada');
       }
 
-      // 2. Bulk save modified caras if any
-      if (hasCaraChanges) {
+      // 2. Bulk save modified caras if any.
+      // Jos 2026-12-28: también cuando solo hay circuitos NUEVOS (carasArray
+      // vacío): el back evalúa pendientes y crea la tarea de autorización.
+      if (hasCaraChanges || hayCarasNuevas) {
         const carasArray = Array.from(modifiedCaras.entries()).map(([caraId, data]) => {
           const ref = caras.find(c => c.id === caraId);
           return { caraId, data: udcTarifaBd(data, ref ? { caras: ref.caras, costo: ref.costo } : undefined) };
@@ -3889,6 +3902,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
         }
 
         setModifiedCaras(new Map());
+        carasNuevasSesionRef.current = false;
         messages.push(result.message || `${carasArray.length} circuito(s) actualizados`);
       }
 
@@ -11029,7 +11043,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
               </button>
               {effectiveCanEdit && (
                 <button
-                  disabled={(!hasChanges && modifiedCaras.size === 0 && !bitacoraPending && !hasPendingEliminaciones) || isSaving || ((hasChanges || modifiedCaras.size > 0) && invalidCaras.length > 0)}
+                  disabled={(!hasChanges && modifiedCaras.size === 0 && !bitacoraPending && !hasPendingEliminaciones && !carasNuevasSesionRef.current) || isSaving || ((hasChanges || modifiedCaras.size > 0) && invalidCaras.length > 0)}
                   title={((hasChanges || modifiedCaras.size > 0) && invalidCaras.length > 0)
                     ? `${invalidCaras.length} cara(s) tienen catorcenas fuera del rango actual. Ajusta el rango o elimínalas para poder guardar.`
                     : undefined}

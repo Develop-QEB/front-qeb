@@ -3615,8 +3615,13 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
     const hasBitacoraChanges = bitacoraRef.current?.hasPending() === true;
     const hasNotaDireccion = !!pendingNotaDireccionRef.current;
     const hasDeletions = pendingCaraDeletions.length > 0;
+    // Jos 2026-12-28 (propuesta 82531): circuitos agregados en esta sesión
+    // (persistidos con deferAuth, sin tarea de autorización todavía). Cuentan
+    // como cambio: al guardar se manda el bulk aunque no haya modificados para
+    // que el back evalúe pendientes y cree la tarea de autorización.
+    const hayCarasNuevas = sessionNewCaraIdsRef.current.size > 0;
 
-    if (!hasPropuestaChanges && !hasCaraChanges && !hasBitacoraChanges && !hasNotaDireccion && !hasDeletions) {
+    if (!hasPropuestaChanges && !hasCaraChanges && !hasBitacoraChanges && !hasNotaDireccion && !hasDeletions && !hayCarasNuevas) {
       showToast('No hay cambios pendientes', 'info');
       return;
     }
@@ -3741,8 +3746,10 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
         messages.push('Propuesta actualizada');
       }
 
-      // 2. Bulk save modified caras if any
-      if (hasCaraChanges) {
+      // 2. Bulk save modified caras if any.
+      // Jos 2026-12-28: también cuando solo hay circuitos NUEVOS (carasArray
+      // vacío): el back evalúa pendientes y crea la tarea de autorización.
+      if (hasCaraChanges || hayCarasNuevas) {
         // Defensivo: filtrar IDs huérfanos (caras borradas localmente pero aún
         // presentes en modifiedCaras). Evita P2025 en el back si quedó algún
         // ID colgado por algún flujo no contemplado.
@@ -11086,7 +11093,7 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
               </button>
               {effectiveCanEdit && (
                 <button
-                  disabled={(!hasChanges && modifiedCaras.size === 0 && !bitacoraPending && !hasPendingDeletions) || isSaving || ((hasChanges || modifiedCaras.size > 0) && invalidCaras.length > 0)}
+                  disabled={(!hasChanges && modifiedCaras.size === 0 && !bitacoraPending && !hasPendingDeletions && sessionNewCaraIdsRef.current.size === 0) || isSaving || ((hasChanges || modifiedCaras.size > 0) && invalidCaras.length > 0)}
                   title={((hasChanges || modifiedCaras.size > 0) && invalidCaras.length > 0)
                     ? `${invalidCaras.length} cara(s) tienen catorcenas fuera del rango actual. Ajusta el rango o elimínalas para poder guardar.`
                     : undefined}
