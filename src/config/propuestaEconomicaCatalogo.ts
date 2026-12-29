@@ -21,6 +21,7 @@ const GDL_MEDIOS = [
   'Kioscos',
   'Macro Valla Mi Macro Periferico Módulo A (15 paneles)',
   'Macro Valla Mi Macro Periferico Módulo B ( 11 paneles)',
+  'Macro Valla Mi Macro Periferico Módulo C', // agregado del tarifario 2027 (no venía en el Excel)
   'Mi Macro Parabus Aeropuerto',
   'Mi Macro Parabus Externo',
   'Mupi Interno Mi Macro Aeropuerto',
@@ -39,10 +40,18 @@ export const VP_MEDIOS_POR_PLAZA: Record<string, string[]> = {
   'Acapulco': ['Parabuses'],
   'Aguascalientes': ['Kioscos'],
   'CDMX y A.M.': [
+    // Los marcados (2027) no venían en el Excel original: se agregaron del tarifario 2027.
     'Bajo Puente Av. Fuentes',
+    'Bajo Puente Circuito del Parque', // (2027)
     'Bajo Puente Colorines',
     'Bajo Puente Géografos',
     'Bajo Puente Gran Terraza',
+    'Bajo Puente Jardines de San Mateo', // (2027)
+    'Bajo Puente La Marina', // (2027)
+    'Bajo Puente Lomas Verdes', // (2027)
+    'Bajo Puente Los Remedios', // (2027)
+    'Bajo Puente Parque de Chapultepec', // (2027)
+    'Bajo Puente Plaza Jardines', // (2027)
     'Bajo Puente Toreo Norte-Sur',
     'Bajo Puente Toreo Sur-Norte',
     'Boleros',
@@ -89,6 +98,8 @@ export function formatosViaPublica(plaza: string, medio: string): string[] {
   if (VP_PLAZAS_DIGITAL.includes(plaza) && (medio === 'Parabuses' || medio === 'Columnas')) {
     return FORMATOS_MIXTOS;
   }
+  // Tarifario 2027: Guadalajara es la única plaza con kiosco digital.
+  if (plaza === 'Guadalajara' && medio === 'Kioscos') return FORMATOS_MIXTOS;
   return [FORMATO_FIJO];
 }
 

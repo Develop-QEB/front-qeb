@@ -184,6 +184,23 @@ export const impresionesDesdeViaPublica = (
   }));
 };
 
+// ───────────────────────── Catorcenas ─────────────────────────
+
+/** Catorcena del calendario oficial (tabla `catorcenas`), con fechas YYYY-MM-DD. */
+export interface CatorcenaRango { anio: number; numero: number; inicio: string; fin: string }
+
+export const PERIODO_CATORCENAL = 'Catorcenal';
+
+/**
+ * Cuántas catorcenas toca el rango de la campaña (cuenta también las parciales).
+ * null si faltan fechas, el rango es inválido o cae fuera del calendario cargado.
+ */
+export const catorcenasEntre = (cats: CatorcenaRango[], inicio: string, fin: string): number | null => {
+  if (!inicio || !fin || fin < inicio) return null;
+  const n = cats.filter(c => c.inicio <= fin && c.fin >= inicio).length;
+  return n > 0 ? n : null;
+};
+
 // ───────────────────────── Validación (mismas reglas que el Excel) ─────────────────────────
 
 const lineaTarifaVacia = (l: LineaTarifa) =>
