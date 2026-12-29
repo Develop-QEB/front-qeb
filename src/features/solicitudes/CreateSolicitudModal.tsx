@@ -2368,7 +2368,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
         caras_flujo: treatAsBf ? 0 : (() => {
           // Mensual = todo a Flujo (Gran Formato)
           if (tipoPeriodo === 'mensual') return c.renta;
-          if (c.circuitoFlujo != null && c.circuitoContraflujo != null) {
+          // Si el detalle del circuito no llegó o vino en 0/0 (p.ej. la consulta falló),
+          // NO guardar 0/0: repartir la renta a la mitad (fix de 0/0 en digitales).
+          if (c.circuitoFlujo != null && c.circuitoContraflujo != null && (c.circuitoFlujo + c.circuitoContraflujo) > 0) {
             const totalCirc = c.circuitoFlujo + c.circuitoContraflujo;
             if (totalCirc > 0 && c.renta < totalCirc) {
               let flujoCalc = Math.round(c.renta * c.circuitoFlujo / totalCirc);
@@ -2383,7 +2385,9 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
         caras_contraflujo: treatAsBf ? 0 : (() => {
           // Mensual = sin Contraflujo
           if (tipoPeriodo === 'mensual') return 0;
-          if (c.circuitoFlujo != null && c.circuitoContraflujo != null) {
+          // Si el detalle del circuito no llegó o vino en 0/0 (p.ej. la consulta falló),
+          // NO guardar 0/0: repartir la renta a la mitad (fix de 0/0 en digitales).
+          if (c.circuitoFlujo != null && c.circuitoContraflujo != null && (c.circuitoFlujo + c.circuitoContraflujo) > 0) {
             const totalCirc = c.circuitoFlujo + c.circuitoContraflujo;
             if (totalCirc > 0 && c.renta < totalCirc) {
               let flujoCalc = Math.round(c.renta * c.circuitoFlujo / totalCirc);

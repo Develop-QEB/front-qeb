@@ -2227,8 +2227,15 @@ export function AssignInventarioModal({ isOpen, onClose, propuesta, readOnly = f
 
     // Mensual = todo cuenta como Flujo. Esto incluye caras viejas que se guardaron
     // con split 50/50 (caras_flujo + caras_contraflujo > 0 ambos) antes del fix.
-    const rawFlujo = cara.caras_flujo || 0;
-    const rawContra = cara.caras_contraflujo || 0;
+    let rawFlujo = cara.caras_flujo || 0;
+    let rawContra = cara.caras_contraflujo || 0;
+    // Split 0/0 con caras de renta > 0 (circuito digital capturado cuando el detalle
+    // del circuito falló): usar el total de caras para que no salga "0/0 completo".
+    if (rawFlujo + rawContra === 0 && (Number(cara.caras) || 0) > 0 && !isBonifSplitArticle(cara.articulo)) {
+      const totalCaras = Number(cara.caras) || 0;
+      rawFlujo = Math.ceil(totalCaras / 2);
+      rawContra = totalCaras - rawFlujo;
+    }
     // BF/CF/CT: desde el commit `feat(bonif-split)` (24-may-2026) se persisten
     // caras_flujo y caras_contraflujo para los KPIs del buscador, pero esos
     // valores son el split INTERNO de la bonificación (no caras adicionales).
