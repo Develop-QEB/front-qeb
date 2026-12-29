@@ -814,6 +814,12 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
   const editFormPopulatedRef = useRef(false);
   // Snapshot del formulario al iniciar edición (para detectar cambios no guardados)
   const initialSnapshotRef = useRef<string | null>(null);
+  // Contador de "formulario de edición poblado". Es ESTADO (no ref) para que el
+  // snapshot inicial se tome en el render que YA trae los valores cargados.
+  // Con solo el ref, si los datos venían de caché, el snapshot se tomaba en el
+  // mismo commit del populate (con el form aún vacío) y el modal quedaba "con
+  // cambios sin guardar" nada más abrirlo.
+  const [editPopulatedTick, setEditPopulatedTick] = useState(0);
   // Marca síncrona de que se restauró un borrador (evita que el effect de reset
   // borre los campos que el effect de carga de borrador acaba de poblar).
   const draftRestoredRef = useRef(false);
@@ -1259,6 +1265,7 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       // Reset state before loading new solicitud data
       editFormPopulatedRef.current = false;
       initialSnapshotRef.current = null;
+      setEditPopulatedTick(0);
       setRestoredFromDraft(false);
       setSelectedCuic(null);
       setSelectedAsignados([]);
@@ -2286,8 +2293,13 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
     // Resolver cliente.id real desde el CUIC + sap_database. El SAPCuicItem
     // solo trae CUIC (que puede duplicarse entre filas de cliente), por eso
     // hacemos lookup local para mandar el cliente.id correcto al back.
+    // Si el cliente seleccionado ya trae su cliente.id (viene de la tabla local),
+    // usarlo directo: el lookup por CUIC NO es confiable cuando el CUIC se repite,
+    // p.ej. todos los clientes sin CUIC (CUIC=0) caían en el genérico 152 ("123").
     let resolvedClienteId: number;
-    try {
+    if (selectedCuic.id && selectedCuic.id > 0) {
+      resolvedClienteId = selectedCuic.id;
+    } else try {
       const resolved = await clientesService.resolveByCuic(selectedCuic.CUIC, (selectedCuic as any).sap_database || null);
       resolvedClienteId = resolved.id;
     } catch (err) {
@@ -2461,6 +2473,8 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
   useEffect(() => {
     if (isEditMode && editSolicitudData && cuicDataRaw && articulosData && catorcenasData?.data && !editFormPopulatedRef.current) {
       editFormPopulatedRef.current = true;
+      initialSnapshotRef.current = null;
+      setEditPopulatedTick(t => t + 1);
       const sol = editSolicitudData.solicitud;
 
       // Find the CUIC item from local DB data.
@@ -2473,9 +2487,22 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
       const solSapDb = sol.sap_database || null;
       const solCardCode = sol.card_code || null;
       const solRazonSocial = sol.razon_social || null;
+      const solMarca = sol.marca_nombre || null;
+      const byId = solClienteId ? cuicDataRaw.find(c => c.id === solClienteId) : null;
+      // Solicitudes de clientes sin CUIC (CUIC=0) nacían con el cliente genérico
+      // (152, razón social "123") aunque su razón social/marca guardadas son las
+      // del cliente real. Si el cliente por id no cuadra con la razón social
+      // guardada, buscar el cliente real por razón social + marca para no
+      // sobrescribir la solicitud con "123" al guardar (caso 82620).
+      const byIdCuadra = !byId || !solRazonSocial || byId.T0_U_RazonSocial === solRazonSocial;
+      const byNombre = !byIdCuadra && solRazonSocial
+        ? (cuicDataRaw.find(c => c.T0_U_RazonSocial === solRazonSocial && (!solMarca || c.T2_U_Marca === solMarca)) || null)
+        : null;
       const cuicItem =
+        // Cliente real por razón social + marca cuando el id apunta a otro cliente
+        byNombre
         // Best match: cliente_id (único por cliente en BD)
-        (solClienteId ? cuicDataRaw.find(c => c.id === solClienteId) : null)
+        || byId
         // Fallback: card_code + sap_database
         || (solCardCode && solSapDb ? cuicDataRaw.find(c => c.ACA_U_SAPCode === solCardCode && c.sap_database === solSapDb) : null)
         // Fallback: card_code only
@@ -2723,10 +2750,12 @@ export function CreateSolicitudModal({ isOpen, onClose, editSolicitudId }: Props
   // Captura el snapshot inicial una vez que el formulario de edición terminó de poblarse.
   useEffect(() => {
     if (!isOpen || !isEditMode) return;
-    if (editFormPopulatedRef.current && initialSnapshotRef.current === null) {
+    // editPopulatedTick > 0 garantiza que este render ya trae los setState del
+    // populate (van en el mismo batch que el tick).
+    if (editPopulatedTick > 0 && editFormPopulatedRef.current && initialSnapshotRef.current === null) {
       initialSnapshotRef.current = formSnapshot;
     }
-  }, [isOpen, isEditMode, formSnapshot]);
+  }, [isOpen, isEditMode, formSnapshot, editPopulatedTick]);
 
   // ¿Hay cambios sin guardar?
   const isFormDirty = (): boolean => {
