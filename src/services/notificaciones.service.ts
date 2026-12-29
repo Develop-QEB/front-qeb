@@ -126,8 +126,8 @@ export const notificacionesService = {
   },
 
   // Bulk update de estatus: una sola request al back en lugar de N paralelas.
-  async bulkUpdateEstatus(ids: number[], estatus: string): Promise<{ affected: number }> {
-    const response = await api.patch<ApiResponse<{ affected: number }>>(
+  async bulkUpdateEstatus(ids: number[], estatus: string): Promise<{ affected: number; omitidas?: number[] }> {
+    const response = await api.patch<ApiResponse<{ affected: number; omitidas?: number[] }>>(
       '/notificaciones/bulk-estatus',
       { ids, estatus }
     );
