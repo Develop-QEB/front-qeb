@@ -4072,9 +4072,14 @@ export function NotificacionesPage() {
   // sin esperar al fetch local.
   const bulkUpdateEstatusMutation = useMutation({
     mutationFn: async ({ ids, estatus }: { ids: number[]; estatus: 'Atendido' | 'Pendiente' }) => {
-      await notificacionesService.bulkUpdateEstatus(ids, estatus);
+      return notificacionesService.bulkUpdateEstatus(ids, estatus);
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      // Jos 2026-12-29 (tickets Diseño 674/675): el back omite las Revisiones de
+      // artes con artes pendientes; se avisa para que no parezca que se cerraron.
+      if (data?.omitidas && data.omitidas.length > 0) {
+        window.alert(`${data.omitidas.length} tarea(s) de Revisión de artes no se finalizaron: tienen artes sin aprobar o rechazar. Atiéndelas desde "Ver Prueba de Color".`);
+      }
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
       queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       // En Mis Tareas el cambio de estatus también se refleja en las tareas de campaña.
@@ -4200,6 +4205,23 @@ export function NotificacionesPage() {
     if (contentType !== 'tareas' || tiposSeleccionados.size === 0) return tareasConQuickFilter;
     return tareasConQuickFilter.filter(t => tiposSeleccionados.has(t.tipo || 'Sin tipo'));
   }, [tareasConQuickFilter, tiposSeleccionados, contentType]);
+
+  // Jos 2026-12-29 (tickets Diseño 674/675): las tareas del Gestor de Artes y
+  // de Revisión/Corrección NO se finalizan desde la acción masiva: se cierran
+  // al atenderse en su propia tarea (aprobar/rechazar artes, subir foto, etc.).
+  // Antes la acción las marcaba Atendidas con artes sin resolver. El back
+  // también las rechaza; aquí se avisa antes de mandar.
+  const finalizarSeleccionadas = () => {
+    const ids = Array.from(selectedTareaIds);
+    if (contentType !== 'tareas') { bulkUpdateEstatusMutation.mutate({ ids, estatus: 'Atendido' }); return; }
+    const bloqueadas = new Set(filteredTareas.filter(t => selectedTareaIds.has(t.id) && isTareaGestorArtes(t.tipo)).map(t => t.id));
+    const permitidas = ids.filter(id => !bloqueadas.has(id));
+    if (bloqueadas.size > 0) {
+      window.alert(`${bloqueadas.size} tarea(s) de Revisión / Gestor de Artes no se pueden finalizar desde aquí: se cierran al atenderlas en su propia tarea.${permitidas.length ? ' Se finalizarán las demás.' : ''}`);
+    }
+    if (permitidas.length > 0) bulkUpdateEstatusMutation.mutate({ ids: permitidas, estatus: 'Atendido' });
+    else setSelectedTareaIds(new Set());
+  };
 
   // Selección masiva: solo las filas que admiten cierre manual (en Mis Tareas
   // quedan fuera autorizaciones, gestor de artes y desposteo).
@@ -4897,7 +4919,7 @@ export function NotificacionesPage() {
               {selectedTareaIds.size > 0 && (
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => bulkUpdateEstatusMutation.mutate({ ids: Array.from(selectedTareaIds), estatus: 'Atendido' })}
+                    onClick={finalizarSeleccionadas}
                     disabled={bulkUpdateEstatusMutation.isPending}
                     className="px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 transition-colors"
                   >
