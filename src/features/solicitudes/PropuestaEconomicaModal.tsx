@@ -8,6 +8,7 @@ import { useThemeStore } from '../../store/themeStore';
 import { useAuthStore } from '../../store/authStore';
 import { useModalTracker } from '../../hooks/useModalTracker';
 import { clientesService } from '../../services/clientes.service';
+import { solicitudesService } from '../../services/solicitudes.service';
 import {
   propuestaEconomicaService, PropuestaEconomica, PropuestaEconomicaData, LineaTarifa, LineaImpresion,
   SeccionTarifa, SECCIONES_TARIFA, Totales,
@@ -15,6 +16,7 @@ import {
   descuentoDe, inversionPorPeriodo, inversionTotal, inversionImpresion,
   totalesTarifa, totalesImpresiones, totalesGenerales, impresionesDesdeViaPublica,
   moneda, porcentaje, nombreSugerido,
+  CatorcenaRango, PERIODO_CATORCENAL, catorcenasEntre,
 } from '../../services/propuestaEconomica.service';
 import {
   VP_PLAZAS, VP_MEDIOS_POR_PLAZA, VP_PERIODOS, formatosViaPublica, periodoSugerido,
@@ -22,6 +24,7 @@ import {
   WIFI_PLAZAS, WIFI_SOPORTE, WIFI_FORMATOS, WIFI_PERIODOS,
   IMP_PLAZAS, IMP_MATERIALES, mediosImpresion,
 } from '../../config/propuestaEconomicaCatalogo';
+import { tarifasPublicadas, TARIFAS_ANIO } from '../../config/propuestaEconomicaTarifas';
 import { exportPropuestaEconomicaExcel, exportPropuestaEconomicaPDF } from '../../utils/exportPropuestaEconomica';
 
 interface Props {
@@ -70,7 +73,8 @@ const CONFIG: Record<SeccionTarifa, ConfigSeccion> = {
 };
 
 /** Al cambiar plaza o medio, deja la fila consistente con el catálogo (como hacen las listas dependientes). */
-function ajustarLinea(cfg: ConfigSeccion, l: LineaTarifa, cambio: Partial<LineaTarifa>): LineaTarifa {
+function ajustarLinea(sec: SeccionTarifa, l: LineaTarifa, cambio: Partial<LineaTarifa>, nCat: number | null): LineaTarifa {
+  const cfg = CONFIG[sec];
   const next = { ...l, ...cambio };
   if ('plaza' in cambio) {
     const medios = cfg.medios(next.plaza);
@@ -86,6 +90,21 @@ function ajustarLinea(cfg: ConfigSeccion, l: LineaTarifa, cambio: Partial<LineaT
       const sugerido = cfg.periodoPara(next.medio);
       if (sugerido) next.periodo = sugerido;
     }
+  }
+  // Tarifa publicada según el tarifario: solo se toca cuando cambia plaza/medio/formato,
+  // para no pisar lo que el asesor escriba a mano después.
+  if (next.plaza !== l.plaza || next.medio !== l.medio || next.formato !== l.formato) {
+    const antes = tarifasPublicadas(sec, l.plaza, l.medio, l.formato);
+    const ahora = tarifasPublicadas(sec, next.plaza, next.medio, next.formato);
+    const eraDeLista = l.tarifaPublicada === null || antes.some(o => o.tarifa === l.tarifaPublicada);
+    if (ahora.length === 1) next.tarifaPublicada = ahora[0].tarifa;
+    else if (ahora.some(o => o.tarifa === next.tarifaPublicada)) { /* sigue siendo válida */ }
+    else if (eraDeLista) next.tarifaPublicada = null; // venía del tarifario y ya no aplica
+  }
+  // Al volverse catorcenal, los periodos cotizados salen de las fechas de la campaña (si aún no se capturaron).
+  if (next.periodo === PERIODO_CATORCENAL && l.periodo !== PERIODO_CATORCENAL
+    && next.periodosCotizados === null && nCat !== null) {
+    next.periodosCotizados = nCat;
   }
   return next;
 }
@@ -119,6 +138,27 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
     enabled: isOpen && !readOnly,
     staleTime: 5 * 60 * 1000,
   });
+
+  // Calendario oficial de catorcenas (el mismo de Solicitudes): alinea las fechas de la
+  // campaña y calcula los periodos cotizados de las filas catorcenales.
+  const { data: catorcenas = [] } = useQuery({
+    queryKey: ['catorcenas-propuesta-economica'],
+    queryFn: async (): Promise<CatorcenaRango[]> => {
+      const r = await solicitudesService.getCatorcenas();
+      return (r.data || [])
+        .map(c => ({
+          anio: c.a_o, numero: c.numero_catorcena,
+          inicio: String(c.fecha_inicio).slice(0, 10), fin: String(c.fecha_fin).slice(0, 10),
+        }))
+        .sort((a, b) => a.inicio.localeCompare(b.inicio));
+    },
+    enabled: isOpen && !readOnly,
+    staleTime: 60 * 60 * 1000,
+  });
+  const nCat = useMemo(
+    () => catorcenasEntre(catorcenas, data.fechaInicio, data.fechaFin),
+    [catorcenas, data.fechaInicio, data.fechaFin],
+  );
 
   const lista = useQuery({
     queryKey: ['propuestas-economicas'],
@@ -171,7 +211,7 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
   const set = <K extends keyof PropuestaEconomicaData>(k: K, v: PropuestaEconomicaData[K]) =>
     setData(d => ({ ...d, [k]: v }));
   const cambiarLinea = (sec: SeccionTarifa, id: string, cambio: Partial<LineaTarifa>) =>
-    setData(d => ({ ...d, [sec]: d[sec].map(l => (l.id === id ? ajustarLinea(CONFIG[sec], l, cambio) : l)) }));
+    setData(d => ({ ...d, [sec]: d[sec].map(l => (l.id === id ? ajustarLinea(sec, l, cambio, nCat) : l)) }));
   const agregarLinea = (sec: SeccionTarifa) =>
     setData(d => {
       // Hereda periodo y periodos cotizados de la fila anterior: casi siempre son iguales en toda la tabla.
@@ -183,6 +223,28 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
     setData(d => ({ ...d, [sec]: d[sec].filter(l => l.id !== id) }));
   const cambiarImpresion = (id: string, cambio: Partial<LineaImpresion>) =>
     setData(d => ({ ...d, impresiones: d.impresiones.map(l => (l.id === id ? { ...l, ...cambio } : l)) }));
+
+  /**
+   * Cambia las fechas de la campaña y actualiza los periodos cotizados de las filas
+   * catorcenales que estaban vacías o que seguían el conteo anterior (lo escrito a mano se respeta).
+   */
+  const cambiarFechas = (inicio: string, fin: string) =>
+    setData(d => {
+      const antes = catorcenasEntre(catorcenas, d.fechaInicio, d.fechaFin);
+      const ahora = catorcenasEntre(catorcenas, inicio, fin);
+      const sync = (ls: LineaTarifa[]) => (ahora === null ? ls : ls.map(l =>
+        l.periodo === PERIODO_CATORCENAL && (l.periodosCotizados === null || l.periodosCotizados === antes)
+          ? { ...l, periodosCotizados: ahora } : l));
+      return {
+        ...d, fechaInicio: inicio, fechaFin: fin,
+        viaPublica: sync(d.viaPublica), aeropuertos: sync(d.aeropuertos), wifi: sync(d.wifi),
+      };
+    });
+  // Catorcenas que se ofrecen: del año en curso en adelante (más la que ya esté elegida).
+  const anioMin = Math.min(new Date().getFullYear(), Number((data.fechaInicio || '9999').slice(0, 4)));
+  const catsElegibles = catorcenas.filter(ct => ct.anio >= anioMin);
+  const catKey = (ct: CatorcenaRango) => `${ct.anio}-${ct.numero}`;
+  const aniosCat = [...new Set(catsElegibles.map(ct => ct.anio))];
 
   const abrir = (p: PropuestaEconomica) => {
     setData(p.data); setNombre(p.nombre); setSavedId(p.id); setReadOnly(false); setVista('editor'); setAviso(null);
@@ -403,20 +465,59 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
                   <input className={c.input} value={data.marca} disabled={readOnly}
                     onChange={e => set('marca', e.target.value)} />
                 </Campo>
+                <Campo label="Catorcena de inicio" className="xl:col-span-1" c={c}>
+                  <select className={c.input} disabled={readOnly || !catorcenas.length}
+                    value={catKey(catsElegibles.find(ct => ct.inicio === data.fechaInicio) ?? { anio: 0, numero: 0, inicio: '', fin: '' })}
+                    onChange={e => {
+                      const ct = catsElegibles.find(x => catKey(x) === e.target.value);
+                      if (ct) cambiarFechas(ct.inicio, data.fechaFin >= ct.inicio ? data.fechaFin : ct.fin);
+                    }}>
+                    <option value="0-0">—</option>
+                    {aniosCat.map(a => (
+                      <optgroup key={a} label={String(a)}>
+                        {catsElegibles.filter(ct => ct.anio === a).map(ct => (
+                          <option key={catKey(ct)} value={catKey(ct)}>Cat {ct.numero} · inicia {fechaCorta(ct.inicio)}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </Campo>
+                <Campo label="Catorcena de cierre" className="xl:col-span-1" c={c}>
+                  <select className={c.input} disabled={readOnly || !catorcenas.length}
+                    value={catKey(catsElegibles.find(ct => ct.fin === data.fechaFin) ?? { anio: 0, numero: 0, inicio: '', fin: '' })}
+                    onChange={e => {
+                      const ct = catsElegibles.find(x => catKey(x) === e.target.value);
+                      if (ct) cambiarFechas(data.fechaInicio || ct.inicio, ct.fin);
+                    }}>
+                    <option value="0-0">—</option>
+                    {aniosCat.map(a => (
+                      <optgroup key={a} label={String(a)}>
+                        {catsElegibles.filter(ct => ct.anio === a && (!data.fechaInicio || ct.fin >= data.fechaInicio)).map(ct => (
+                          <option key={catKey(ct)} value={catKey(ct)}>Cat {ct.numero} · termina {fechaCorta(ct.fin)}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </Campo>
                 <Campo label="Fecha de inicio" className="xl:col-span-1" c={c}>
                   <input type="date" className={c.input} value={data.fechaInicio} disabled={readOnly}
-                    onChange={e => set('fechaInicio', e.target.value)} />
+                    onChange={e => cambiarFechas(e.target.value, data.fechaFin)} />
                 </Campo>
                 <Campo label="Fecha de cierre" className="xl:col-span-1" c={c}>
                   <input type="date" className={c.input} value={data.fechaFin} min={data.fechaInicio || undefined} disabled={readOnly}
-                    onChange={e => set('fechaFin', e.target.value)} />
+                    onChange={e => cambiarFechas(data.fechaInicio, e.target.value)} />
                 </Campo>
-                <Campo label="Nombre para guardar / archivo" className="xl:col-span-4" c={c}>
+                <Campo label="Nombre para guardar / archivo" className="xl:col-span-2" c={c}>
                   <input className={c.input} value={nombre} disabled={readOnly}
                     placeholder={nombreSugerido(data) || 'PROPUESTA MARCA 2027'}
                     onChange={e => setNombre(e.target.value)} />
                 </Campo>
               </div>
+              {!readOnly && nCat !== null && (
+                <p className={`mt-2 text-[11px] ${c.muted}`}>
+                  Las fechas abarcan {nCat} {nCat === 1 ? 'catorcena' : 'catorcenas'}: es el valor de "Periodos Cotizados" en las filas catorcenales (se puede cambiar por fila).
+                </p>
+              )}
             </section>
 
             {/* Tablas con tarifa */}
@@ -452,6 +553,7 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
                         const medios = cfg.medios(l.plaza);
                         const formatos = cfg.formatos(l.plaza, l.medio);
                         const excede = l.tarifaAplicada !== null && l.tarifaPublicada !== null && l.tarifaAplicada > l.tarifaPublicada;
+                        const opcionesTarifa = tarifasPublicadas(s.key, l.plaza, l.medio, l.formato);
                         return (
                           <tr key={l.id} className={`border-b ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
                             <td className="p-1">
@@ -473,6 +575,21 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
                                 onChange={v => cambiarLinea(s.key, l.id, { formato: v })} />
                             </td>
                             <td className="p-1">
+                              {/* El tarifario trae varias tarifas para esta fila (p. ej. Cobertura / Premier): el asesor elige. */}
+                              {opcionesTarifa.length > 1 && (
+                                <select className={`${c.cell} mb-1`} disabled={readOnly}
+                                  title={`Tarifas ${TARIFAS_ANIO}`}
+                                  value={opcionesTarifa.find(o => o.tarifa === l.tarifaPublicada)?.etiqueta ?? ''}
+                                  onChange={e => {
+                                    const o = opcionesTarifa.find(x => x.etiqueta === e.target.value);
+                                    if (o) cambiarLinea(s.key, l.id, { tarifaPublicada: o.tarifa });
+                                  }}>
+                                  <option value="">Elegir tarifa…</option>
+                                  {opcionesTarifa.map(o => (
+                                    <option key={o.etiqueta} value={o.etiqueta}>{o.etiqueta} · {moneda(o.tarifa)}</option>
+                                  ))}
+                                </select>
+                              )}
                               <Num className={c.cell} value={l.tarifaPublicada} disabled={readOnly} money
                                 onChange={v => cambiarLinea(s.key, l.id, { tarifaPublicada: v })} />
                             </td>
@@ -610,6 +727,10 @@ export function PropuestaEconomicaModal({ isOpen, onClose, initial }: Props) {
 }
 
 // ───────────────────────── Piezas ─────────────────────────
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+/** "2027-01-05" → "05 ene". */
+const fechaCorta = (iso: string) => `${iso.slice(8, 10)} ${MESES_CORTOS[parseInt(iso.slice(5, 7), 10) - 1] ?? ''}`;
 
 type Clases = Record<string, string>;
 
