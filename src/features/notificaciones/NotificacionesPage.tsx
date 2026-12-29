@@ -3932,7 +3932,10 @@ export function NotificacionesPage() {
   const [showFilterPopup, setShowFilterPopup] = useState(false);
   const user = useAuthStore((state) => state.user);
   const isDirector = ['Director General', 'Director Comercial'].includes(user?.rol || '');
-  const [activeGroupings, setActiveGroupings] = useState<GroupByField[]>(isDirector ? [] : ['tipo']);
+  // Solo el Director General arranca sin agrupar; los Director Comercial
+  // arrancan agrupados por tipo como el resto (isDirector sigue controlando
+  // que sus grupos aparezcan abiertos).
+  const [activeGroupings, setActiveGroupings] = useState<GroupByField[]>(user?.rol === 'Director General' ? [] : ['tipo']);
   const [showGroupPopup, setShowGroupPopup] = useState(false);
   const [sortField, setSortField] = useState<string | null>(null);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
