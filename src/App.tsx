@@ -63,9 +63,13 @@ const HISTORIAL_TICKETS_EMAILS = [
 // loguearse, en vez del Dashboard. Aplica solo a directores que se interesan
 // principalmente en su bandeja de tareas pendientes.
 const ROLES_LAND_ON_TAREAS = ['Director General', 'Director Comercial'];
+// Jos 2026-12-29: Diseño ahora ve Solicitudes, pero su pantalla de inicio
+// sigue siendo Propuestas (donde atienden pruebas de color y RA).
+const ROLES_LAND_ON_PROPUESTAS = ['Coordinador de Diseño', 'Diseñadores'];
 
 function getFirstAvailableRoute(permissions: ReturnType<typeof getPermissions>, rol?: string): string {
   if (rol && ROLES_LAND_ON_TAREAS.includes(rol)) return '/notificaciones';
+  if (rol && ROLES_LAND_ON_PROPUESTAS.includes(rol) && permissions.canSeePropuestas) return '/propuestas';
   if (permissions.canSeeDashboard) return '/';
   if (permissions.canSeeSolicitudes) return '/solicitudes';
   if (permissions.canSeePropuestas) return '/propuestas';

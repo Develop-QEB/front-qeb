@@ -217,7 +217,7 @@ export const pruebasColorService = {
     tareaId: number,
     accion: AccionResolverTarea,
     comentario?: string,
-    adjuntos?: { archivo_adjunto?: string | null; enlace_adjunto?: string | null },
+    adjuntos?: { archivo_adjunto?: string | null; enlace_adjunto?: string | null; referencia_adjunto?: string | null },
     pruebaIdObjetivo?: number,
   ): Promise<void> {
     try {
@@ -226,6 +226,7 @@ export const pruebasColorService = {
         comentario,
         archivo_adjunto: adjuntos?.archivo_adjunto || null,
         enlace_adjunto: adjuntos?.enlace_adjunto || null,
+        referencia_adjunto: adjuntos?.referencia_adjunto || null,
         prueba_id_objetivo: pruebaIdObjetivo || undefined,
       });
       if (!data.success) throw new Error(data.error || 'Error al resolver tarea');
