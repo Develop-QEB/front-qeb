@@ -25,6 +25,7 @@ import { UserAvatar } from '../../components/ui/user-avatar';
 import { useSocketNotificaciones } from '../../hooks/useSocket';
 import { CreateSolicitudModal } from '../solicitudes/CreateSolicitudModal';
 import { AutorizacionChatModal } from '../solicitudes/AutorizacionChatModal';
+import { AutorizacionChatPanel } from '../solicitudes/AutorizacionChatPanel';
 import { autorizacionChatService } from '../../services/autorizacionChat.service';
 import { AssignInventarioModal } from '../propuestas/AssignInventarioModal';
 import { PropuestaAprobadaInfoModal } from '../../components/PropuestaAprobadaInfoModal';
@@ -2311,6 +2312,10 @@ function ApprovalModal({
   // el botón decía "Aprobar 0 circuitos" deshabilitado y parecía trabado.
   const cargandoCircuitos = !!isAutorizacionTask && !isTareaIdAuth && (carasLoading || !idPropuesta);
   const procesando = aprobarMutation.isPending || rechazarMutation.isPending || aprobarFiltroMutation.isPending || rechazarFiltroMutation.isPending;
+  // Jos 2026-11-12 (Asana 1220488881277680): el chat con el asesor se muestra
+  // aquí para DG/DCM (el back valida el permiso real por puesto).
+  const esDirectorChat = /director/i.test(authUser?.rol || '') || /director|^dg$|^dcm$/i.test(authUser?.puesto || '');
+  const mostrarChatAutorizacion = !!isAutorizacionTask && !isTareaIdAuth && !isFiltroTask && esDirectorChat;
   const carasPendientes = useMemo(() => {
     if (!carasData || !tipoAutorizacion) return [];
     if (tipoAutorizacion === 'dg') return carasData.filter(c => c.autorizacion_dg === 'pendiente');
@@ -2651,6 +2656,16 @@ function ApprovalModal({
               ) : (
                 <p className="text-sm">Sin circuitos pendientes de autorización.</p>
               )}
+            </div>
+          )}
+
+          {/* Jos 2026-11-12 (Asana 1220488881277680): chat DG/DCM <-> asesor dentro
+              del modal de autorización. Antes solo vivía en el modal de la
+              solicitud y en la tarea 'Autorización DG - Chat', por eso el
+              director no lo veía al atender (Jos 2026-12-14). */}
+          {mostrarChatAutorizacion && idPropuesta && (
+            <div className="mb-6">
+              <AutorizacionChatPanel idquote={idPropuesta} titulo="Chat con el asesor" />
             </div>
           )}
 
