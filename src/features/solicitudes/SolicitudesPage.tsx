@@ -40,7 +40,6 @@ import { loadVistaFijaModulo, saveVistaFijaModulo } from '../../lib/vistaFija';
 import { SolicitudAcciones, puedeCambiarStatusSolicitud } from './SolicitudAcciones';
 import { PruebasColorModal } from '../pruebas-color/PruebasColorModal';
 import { puedeGestionarPruebaColor } from '../../services/pruebasColor.service';
-import { useQeboohStore } from '../../store/qeboohStore';
 
 // Vistas del modulo (selector compacto + vista fija por usuario).
 type VistaSolicitudes = 'tabla' | 'tablero';
