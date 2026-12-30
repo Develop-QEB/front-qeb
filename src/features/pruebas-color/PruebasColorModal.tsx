@@ -7076,21 +7076,33 @@ function AtenderRevisionBatchModal({
       setFinalizarError(`Falta marcar ${faltantes.length} arte(s) antes de finalizar${enOtras > 0 ? ` (${enOtras} en otras carpetas)` : ''}.`);
       return;
     }
+    // Jos 2026-12-30 (tickets Diseño): cada arte se guarda completo o no se
+    // guarda (todo o nada en el back). Si uno falla se dice cuál y cuántos sí
+    // quedaron; las marcas se conservan y reintentar es seguro (lo que ya se
+    // guardó no se duplica).
+    const total = marcasLocales.size;
+    let guardados = 0;
+    let actual: { pruebaId: number } | null = null;
     try {
       setFinalizando(true);
       for (const [pruebaId, marca] of marcasLocales.entries()) {
+        actual = { pruebaId };
         await onResolverArte(pruebaId, marca.accion, {
           comentario: marca.comentario,
           archivo_adjunto: marca.archivo_adjunto,
           enlace_adjunto: marca.enlace_adjunto,
         });
+        guardados += 1;
       }
       // Al terminar, el modal se cierra desde fuera (el refetch invalida
       // la query y el parent detecta que la tarea ya no es batch pendiente).
       setMarcasLocales(new Map());
       onClose();
     } catch (e) {
-      setFinalizarError(e instanceof Error ? e.message : 'Error al finalizar la revisión');
+      const fallo = actual ? pruebasAll.find(p => p.id === actual!.pruebaId) : null;
+      const nombreFallo = fallo?.nombre_arte || (actual ? `Arte #${actual.pruebaId}` : 'un arte');
+      const detalle = e instanceof Error ? e.message : 'Error al finalizar la revisión';
+      setFinalizarError(`Se guardaron ${guardados} de ${total} artes. No se pudo guardar "${nombreFallo}": ${detalle}. Ese arte no cambió; vuelve a dar Finalizar para terminar (lo que ya se guardó no se duplica).`);
     } finally {
       setFinalizando(false);
     }
