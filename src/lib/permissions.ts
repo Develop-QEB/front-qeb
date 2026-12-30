@@ -1657,7 +1657,10 @@ const rolePermissions: Partial<Record<UserRole, Partial<RolePermissions>>> = {
     canSeeDashboard: false,
     canSeeClientes: false,
     canSeeProveedores: false,
-    canSeeSolicitudes: false,
+    // Jos 2026-12-29 (Asana 1216760439486661): Diseño ve el módulo de
+    // Solicitudes (solo lectura) porque ahí también nacen pruebas de color y
+    // revisiones anticipadas y les pueden llegar tareas desde ese módulo.
+    canSeeSolicitudes: true,
     // Jos 2026-12-08: mismo fix que 'Diseñadores' — Coordinador de Diseño
     // (p.ej. Estefania Navas, jefa) tambien debe ver el modulo de Propuestas
     // para atender tareas de PC/RA originadas en propuesta.
@@ -1727,7 +1730,8 @@ const rolePermissions: Partial<Record<UserRole, Partial<RolePermissions>>> = {
     canSeeDashboard: false,
     canSeeClientes: false,
     canSeeProveedores: false,
-    canSeeSolicitudes: false,
+    // Jos 2026-12-29 (Asana 1216760439486661): ver Solicitudes (solo lectura).
+    canSeeSolicitudes: true,
     // Jos 2026-12-08: Diseño debe poder ver el módulo de Propuestas para
     // atender tareas de PC/RA originadas antes de que la propuesta pase a
     // campaña (el flujo de notificaciones ya lo deep-linkeaba, pero Diseño

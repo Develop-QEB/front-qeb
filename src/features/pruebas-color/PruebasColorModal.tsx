@@ -24,6 +24,7 @@ import { notificacionesService } from '../../services/notificaciones.service';
 import { solicitudesService } from '../../services/solicitudes.service';
 import { Catorcena } from '../../types';
 import { formatDate } from '../../lib/utils';
+import { BitacoraTareaArtes } from './BitacoraTareaArtes';
 
 // Valida que un string sea un URL http(s) real. Rechaza basura como
 // 'asdasd', 'mailto:...', 'javascript:...' o paths relativos. Jos
@@ -699,18 +700,6 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
       return { ...prev, [articulo]: { ...target, artes: [...target.artes, crearSlotArte()] } };
     });
   };
-  // Jos 2026-12-17 (Asana 1216760439486661): referencia opcional por arte.
-  const handleUploadReferencia = async (articulo: string, slotId: string, file: File) => {
-    setError(null);
-    actualizarSlot(articulo, slotId, { uploadingRef: true });
-    try {
-      const r = await uploadsService.uploadFile(file, 'pruebas-color/referencias');
-      actualizarSlot(articulo, slotId, { referenciaUrl: r.url, referenciaNombre: file.name, uploadingRef: false });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error al subir la referencia');
-      actualizarSlot(articulo, slotId, { uploadingRef: false });
-    }
-  };
   const actualizarEnlaceCliente = (articulo: string, enlaceCliente: string) => {
     setCarpetasForm(prev => {
       const target = prev[articulo];
@@ -1325,8 +1314,9 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                                     )}
                                   </div>
                                   {/* Jos 2026-12-17 (Asana 1216760439486661): formato opcional
-                                      (digitales mixtos, p.ej. Parabús + Columna) y archivo de
-                                      referencia que solo se ve en revisión/seguimiento/corrección. */}
+                                      (digitales mixtos, p.ej. Parabús + Columna).
+                                      Jos 2026-12-29: la referencia ya NO se adjunta al cargar el
+                                      arte; Diseño la adjunta al aprobar o rechazar. */}
                                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                     <div>
                                       <label className={labelCls}>Formato (opcional)</label>
@@ -1336,33 +1326,6 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                                         onChange={e => actualizarSlot(g.articulo, slot.id, { formato: e.target.value })}
                                         placeholder="Ej. Parabús + Columna"
                                       />
-                                    </div>
-                                    <div>
-                                      <label className={labelCls}>Referencia (opcional)</label>
-                                      <div className="flex items-center gap-2 flex-wrap">
-                                        <label className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer border transition-colors ${isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'} ${slot.uploadingRef ? 'opacity-60 cursor-not-allowed' : ''}`}>
-                                          {slot.uploadingRef ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-                                          {slot.uploadingRef ? 'Subiendo...' : slot.referenciaUrl ? 'Cambiar referencia' : 'Adjuntar referencia'}
-                                          <input
-                                            type="file"
-                                            className="hidden"
-                                            disabled={slot.uploadingRef}
-                                            onChange={e => {
-                                              const f = e.target.files?.[0];
-                                              if (f) handleUploadReferencia(g.articulo, slot.id, f);
-                                              e.target.value = '';
-                                            }}
-                                          />
-                                        </label>
-                                        {slot.referenciaUrl && (
-                                          <a href={slot.referenciaUrl} target="_blank" rel="noreferrer" className={`text-xs underline truncate max-w-[200px] ${isDark ? 'text-cyan-300' : 'text-cyan-700'}`} title={slot.referenciaNombre || slot.referenciaUrl}>
-                                            {slot.referenciaNombre || 'referencia'}
-                                          </a>
-                                        )}
-                                      </div>
-                                      <p className={`text-[10px] mt-1 ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
-                                        Solo se ve en revisión, seguimiento y correcciones; a biblioteca llega únicamente el arte.
-                                      </p>
                                     </div>
                                   </div>
                                 </div>
@@ -1442,7 +1405,7 @@ export function PruebasColorModal({ isOpen, onClose, propuestaId, contextoNombre
                             setError(`Carpeta ${g.articulo}, arte ${i + 1}: el nombre del arte es requerido`);
                             return;
                           }
-                          artesOk.push({ archivo: s.url || '', nombre_arte: nombre, formato: s.formato.trim() || null, referencia: s.referenciaUrl || null });
+                          artesOk.push({ archivo: s.url || '', nombre_arte: nombre, formato: s.formato.trim() || null, referencia: null });
                         }
                         // Aylin/IMU 2026-12-15 (vía Jos): se puede mandar la
                         // solicitud solo con el enlace del cliente cuando aún
@@ -2345,19 +2308,21 @@ function TareasAsociadasSection({
   }, [initialTareaId, tareasQuery.data]);
 
   const resolver = useMutation({
-    mutationFn: ({ tareaId, accion, comentario, archivo_adjunto, enlace_adjunto, pruebaIdObjetivo }: {
+    mutationFn: ({ tareaId, accion, comentario, archivo_adjunto, enlace_adjunto, referencia_adjunto, pruebaIdObjetivo }: {
       tareaId: number;
       accion: AccionResolverTarea;
       comentario?: string;
       archivo_adjunto?: string | null;
       enlace_adjunto?: string | null;
+      // Jos 2026-12-29 (Asana 1216760439486661): referencia aparte del reemplazo.
+      referencia_adjunto?: string | null;
       // Jos 2026-11-24: cuando la tarea agrupa N pruebas, apunta a cuál
       // se está resolviendo. En individual queda undefined.
       // Jos 2026-11-27: también sirve cuando la tarea es de una prueba
       // hermana distinta del representante del batch — el path y el body
       // se construyen con el objetivo para que el back valide correcto.
     pruebaIdObjetivo?: number;
-    }) => pruebasColorService.resolverTarea(pruebaIdObjetivo ?? pruebaId, tareaId, accion, comentario, { archivo_adjunto, enlace_adjunto }, pruebaIdObjetivo),
+    }) => pruebasColorService.resolverTarea(pruebaIdObjetivo ?? pruebaId, tareaId, accion, comentario, { archivo_adjunto, enlace_adjunto, referencia_adjunto }, pruebaIdObjetivo),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'tareas', pruebaId] });
       queryClient.invalidateQueries({ queryKey: ['pruebas-color'] });
@@ -2878,6 +2843,7 @@ function TareasAsociadasSection({
                 comentario: opts?.comentario,
                 archivo_adjunto: opts?.archivo_adjunto,
                 enlace_adjunto: opts?.enlace_adjunto,
+                referencia_adjunto: opts?.referencia_adjunto,
                 pruebaIdObjetivo,
               });
             }}
@@ -2896,8 +2862,8 @@ function TareasAsociadasSection({
             yaTieneImpresion={tareas.some(t => tareaReferenciaA(t, pruebaParaModal.id, 'Impresión') && !esEstatusTerminal(t.estatus))}
             yaTieneRecepcion={tareas.some(t => tareaReferenciaA(t, pruebaParaModal.id, 'Recepción') && !esEstatusTerminal(t.estatus))}
             onClose={() => setOpenTareaId(null)}
-            onAprobar={(opts) => resolver.mutate({ tareaId: tareaAbierta.id, accion: 'aprobar', comentario: opts?.comentario, archivo_adjunto: opts?.archivo_adjunto, enlace_adjunto: opts?.enlace_adjunto, pruebaIdObjetivo: pruebaParaModal.id })}
-            onRechazar={(comentario, adjuntos) => resolver.mutate({ tareaId: tareaAbierta.id, accion: 'rechazar', comentario, archivo_adjunto: adjuntos?.archivo_adjunto, enlace_adjunto: adjuntos?.enlace_adjunto, pruebaIdObjetivo: pruebaParaModal.id })}
+            onAprobar={(opts) => resolver.mutate({ tareaId: tareaAbierta.id, accion: 'aprobar', comentario: opts?.comentario, archivo_adjunto: opts?.archivo_adjunto, enlace_adjunto: opts?.enlace_adjunto, referencia_adjunto: opts?.referencia_adjunto, pruebaIdObjetivo: pruebaParaModal.id })}
+            onRechazar={(comentario, adjuntos) => resolver.mutate({ tareaId: tareaAbierta.id, accion: 'rechazar', comentario, archivo_adjunto: adjuntos?.archivo_adjunto, enlace_adjunto: adjuntos?.enlace_adjunto, referencia_adjunto: adjuntos?.referencia_adjunto, pruebaIdObjetivo: pruebaParaModal.id })}
             onFinalizar={() => resolver.mutate({ tareaId: tareaAbierta.id, accion: 'finalizar', pruebaIdObjetivo: pruebaParaModal.id })}
             isSaving={resolver.isPending}
           />
@@ -2950,8 +2916,8 @@ function AtenderTareaModal({
   // Jos 2026-10-29: en Revision Anticipada la aprobacion abre modal con
   // motivo + archivo + enlace (igual al rechazo pero en verde). Para PC
   // sigue siendo click directo sin modal.
-  onAprobar: (opts?: { comentario?: string; archivo_adjunto?: string | null; enlace_adjunto?: string | null }) => void;
-  onRechazar: (comentario?: string, adjuntos?: { archivo_adjunto?: string | null; enlace_adjunto?: string | null }) => void;
+  onAprobar: (opts?: { comentario?: string; archivo_adjunto?: string | null; enlace_adjunto?: string | null; referencia_adjunto?: string | null }) => void;
+  onRechazar: (comentario?: string, adjuntos?: { archivo_adjunto?: string | null; enlace_adjunto?: string | null; referencia_adjunto?: string | null }) => void;
   onFinalizar: () => void;
   isSaving: boolean;
 }) {
@@ -3442,6 +3408,72 @@ function AtenderTareaModal({
       setRechazoFileUploading(false);
     }
   };
+  // Jos 2026-12-29 (Asana 1216760439486661): al aprobar o rechazar hay 2
+  // adjuntos posibles: el que REEMPLAZA el arte (de siempre) y una
+  // referencia que NO reemplaza, solo se adjunta para el analista.
+  const [refRevFile, setRefRevFile] = useState<File | null>(null);
+  const [refRevFileUrl, setRefRevFileUrl] = useState<string | null>(null);
+  const [refRevUploading, setRefRevUploading] = useState(false);
+  const handleUploadReferenciaRev = async (file: File) => {
+    setRefRevUploading(true);
+    try {
+      const res = await uploadsService.uploadFile(file, 'pruebas-color/referencias');
+      setRefRevFile(file);
+      setRefRevFileUrl(res.url);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Error al subir la referencia');
+      setRefRevFile(null);
+      setRefRevFileUrl(null);
+    } finally {
+      setRefRevUploading(false);
+    }
+  };
+  const renderCampoReferenciaRev = (tono: 'rechazo' | 'aprobacion') => (
+    <div className="pt-2 space-y-1.5">
+      <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
+        Adjuntar referencia (opcional, no reemplaza el arte)
+      </div>
+      {refRevFile && refRevFileUrl ? (
+        <div className={`flex items-center gap-2 text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200' : 'bg-white border-gray-300 text-gray-700'}`}>
+          <FileImage className="h-3.5 w-3.5" />
+          <span className="truncate flex-1">{refRevFile.name}</span>
+          <button
+            type="button"
+            onClick={() => { setRefRevFile(null); setRefRevFileUrl(null); }}
+            className={`text-[10px] font-medium ${tono === 'rechazo' ? (isDark ? 'text-fuchsia-300 hover:text-fuchsia-200' : 'text-fuchsia-700 hover:text-fuchsia-900') : (isDark ? 'text-emerald-300 hover:text-emerald-200' : 'text-emerald-700 hover:text-emerald-900')}`}
+          >
+            Quitar
+          </button>
+        </div>
+      ) : (
+        <input
+          type="file"
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUploadReferenciaRev(f); e.target.value = ''; }}
+          disabled={refRevUploading}
+          className={`w-full text-[11px] file:mr-2 file:py-1 file:px-2 file:rounded file:border file:text-[11px] file:font-medium ${isDark ? 'text-zinc-300 file:bg-zinc-800 file:border-zinc-700 file:text-zinc-200' : 'text-gray-700 file:bg-white file:border-gray-300 file:text-gray-700'}`}
+        />
+      )}
+      {refRevUploading && (
+        <div className={`flex items-center gap-1.5 text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+          <Loader2 className="h-3 w-3 animate-spin" /> Subiendo referencia...
+        </div>
+      )}
+    </div>
+  );
+  // Referencia que adjuntó Diseño al aprobar/rechazar (vive en la prueba).
+  const renderReferenciaDiseno = (pruebaColorId: number | null | undefined) => {
+    if (!pruebaColorId) return null;
+    const pr = [prueba, ...(pruebasHermanas || [])].find(p => p.id === pruebaColorId);
+    const url = (pr?.referencia || '').trim();
+    if (!url) return null;
+    return (
+      <div className="flex items-center gap-2 flex-wrap">
+        <a href={url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded border ${isDark ? 'text-amber-200 border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20' : 'text-amber-800 border-amber-300 bg-amber-50 hover:bg-amber-100'}`}>
+          <FileImage className="h-3 w-3" /> Ver referencia de Diseño
+        </a>
+      </div>
+    );
+  };
   // Lightbox del arte de la prueba — Jos pidió preview + click para abrir
   // el visor grande (reutiliza el patrón del modal de galeria de artes).
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -3753,6 +3785,7 @@ function AtenderTareaModal({
           <div className={`text-sm whitespace-pre-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>{arte.motivoAprobacion}</div>
         </div>
       )}
+      {renderReferenciaDiseno(arte.pruebaColorId)}
       {(arte.aprobacionArchivo || arte.aprobacionEnlace) && (
         <div className="flex items-center gap-2 flex-wrap">
           {arte.aprobacionArchivo && (
@@ -3855,6 +3888,7 @@ function AtenderTareaModal({
           <div className={`text-sm whitespace-pre-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>{arte.motivo}</div>
         </div>
       )}
+      {renderReferenciaDiseno(arte.pruebaColorId)}
       {(arte.archivoAdjunto || arte.enlaceAdjunto) && (
         <div className="space-y-1">
           <div className={`text-[10px] uppercase tracking-wide font-semibold ${isDark ? 'text-red-300' : 'text-red-700'}`}>Referencias</div>
@@ -4330,6 +4364,7 @@ function AtenderTareaModal({
                         <div className={`text-sm whitespace-pre-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>{arte.motivoAprobacion}</div>
                       </div>
                     )}
+                    {renderReferenciaDiseno(arte.pruebaColorId)}
                     {(arte.aprobacionArchivo || arte.aprobacionEnlace) && (
                       <div className="flex items-center gap-2 flex-wrap">
                         {arte.aprobacionArchivo && (
@@ -4469,6 +4504,7 @@ function AtenderTareaModal({
                         <div className={`text-sm whitespace-pre-wrap ${isDark ? 'text-zinc-100' : 'text-gray-800'}`}>{arte.motivo}</div>
                       </div>
                     )}
+                    {renderReferenciaDiseno(arte.pruebaColorId)}
                     {(arte.archivoAdjunto || arte.enlaceAdjunto) && (
                       <div className="space-y-1">
                         <div className={`text-[10px] uppercase tracking-wide font-semibold ${isDark ? 'text-red-300' : 'text-red-700'}`}>Referencias</div>
@@ -5035,7 +5071,7 @@ function AtenderTareaModal({
                   a la notificacion del creador. */}
               <div className="pt-2 space-y-2">
                 <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                  Adjuntar (opcional)
+                  Reemplazar arte (JPG, PNG o MP4, opcional)
                 </div>
                 {rechazoFile && rechazoFileUrl ? (
                   <div className={`flex items-center gap-2 text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200' : 'bg-white border-gray-300 text-gray-700'}`}>
@@ -5052,7 +5088,7 @@ function AtenderTareaModal({
                 ) : (
                   <input
                     type="file"
-                    accept="image/*,application/pdf"
+                    accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUploadRechazo(f); }}
                     disabled={rechazoFileUploading}
                     className={`w-full text-[11px] file:mr-2 file:py-1 file:px-2 file:rounded file:border file:text-[11px] file:font-medium ${isDark ? 'text-zinc-300 file:bg-zinc-800 file:border-zinc-700 file:text-zinc-200' : 'text-gray-700 file:bg-white file:border-gray-300 file:text-gray-700'}`}
@@ -5075,6 +5111,7 @@ function AtenderTareaModal({
                     <AlertCircle className="h-3 w-3" /> Debe comenzar con http:// o https://
                   </div>
                 )}
+                {renderCampoReferenciaRev('rechazo')}
               </div>
             </div>
           )}
@@ -5097,7 +5134,7 @@ function AtenderTareaModal({
               />
               <div className="pt-2 space-y-2">
                 <div className={`text-[11px] font-semibold ${isDark ? 'text-zinc-300' : 'text-gray-700'}`}>
-                  Adjuntar (opcional)
+                  Reemplazar arte (JPG, PNG o MP4, opcional)
                 </div>
                 {aprobacionFile && aprobacionFileUrl ? (
                   <div className={`flex items-center gap-2 text-xs rounded border px-2 py-1.5 ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-200' : 'bg-white border-gray-300 text-gray-700'}`}>
@@ -5114,7 +5151,7 @@ function AtenderTareaModal({
                 ) : (
                   <input
                     type="file"
-                    accept="image/*,application/pdf"
+                    accept="image/jpeg,image/png,video/mp4,.jpg,.jpeg,.png,.mp4"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) handleUploadAprobacion(f); }}
                     disabled={aprobacionFileUploading}
                     className={`w-full text-[11px] file:mr-2 file:py-1 file:px-2 file:rounded file:border file:text-[11px] file:font-medium ${isDark ? 'text-zinc-300 file:bg-zinc-800 file:border-zinc-700 file:text-zinc-200' : 'text-gray-700 file:bg-white file:border-gray-300 file:text-gray-700'}`}
@@ -5137,9 +5174,15 @@ function AtenderTareaModal({
                     <AlertCircle className="h-3 w-3" /> Debe comenzar con http:// o https://
                   </div>
                 )}
+                {renderCampoReferenciaRev('aprobacion')}
               </div>
             </div>
           )}
+          {/* Jos 2026-12-29 (Asana 1216760439486661): la bitácora compartida
+              también dentro de la tarea real (revisión, corrección, seguimiento). */}
+          <div className="pt-3">
+            <BitacoraTareaArtes tareaId={tarea.id} isDark={isDark} defaultOpen={false} />
+          </div>
         </div>
 
         {/* Footer con acciones */}
@@ -5244,9 +5287,10 @@ function AtenderTareaModal({
                   onRechazar(motivoLimpio, {
                     archivo_adjunto: rechazoFileUrl || null,
                     enlace_adjunto: enlaceLimpio || null,
+                    referencia_adjunto: refRevFileUrl || null,
                   });
                 }}
-                disabled={isSaving || rechazoFileUploading || !comentarioRechazo.trim()}
+                disabled={isSaving || rechazoFileUploading || refRevUploading || !comentarioRechazo.trim()}
                 className={`text-xs font-semibold px-3 py-1.5 rounded border transition-colors inline-flex items-center gap-1 ${isDark ? 'border-red-500/60 text-red-100 bg-red-500/20 hover:bg-red-500/30' : 'border-red-400 text-red-800 bg-red-50 hover:bg-red-100'} disabled:opacity-50`}
               >
                 {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <XCircle className="h-3 w-3" />}
@@ -5278,9 +5322,10 @@ function AtenderTareaModal({
                     comentario: motivoLimpio,
                     archivo_adjunto: aprobacionFileUrl || null,
                     enlace_adjunto: enlaceLimpio || null,
+                    referencia_adjunto: refRevFileUrl || null,
                   });
                 }}
-                disabled={isSaving || aprobacionFileUploading || !comentarioAprobacion.trim()}
+                disabled={isSaving || aprobacionFileUploading || refRevUploading || !comentarioAprobacion.trim()}
                 className={`text-xs font-semibold px-3 py-1.5 rounded border transition-colors inline-flex items-center gap-1 ${isDark ? 'border-emerald-500/60 text-emerald-100 bg-emerald-500/20 hover:bg-emerald-500/30' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100'} disabled:opacity-50`}
               >
                 {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle2 className="h-3 w-3" />}
@@ -6821,7 +6866,7 @@ function AtenderRevisionBatchModal({
   onResolverArte: (
     pruebaIdObjetivo: number,
     accion: 'aprobar' | 'rechazar',
-    opts?: { comentario?: string; archivo_adjunto?: string | null; enlace_adjunto?: string | null },
+    opts?: { comentario?: string; archivo_adjunto?: string | null; enlace_adjunto?: string | null; referencia_adjunto?: string | null },
   ) => Promise<void>;
   isSaving: boolean;
 }) {
@@ -6932,6 +6977,10 @@ function AtenderRevisionBatchModal({
   const [adjFileUrl, setAdjFileUrl] = useState<string | null>(null);
   const [adjFileUploading, setAdjFileUploading] = useState(false);
   const [adjEnlace, setAdjEnlace] = useState('');
+  // Jos 2026-12-29 (Asana 1216760439486661): referencia que NO reemplaza el arte.
+  const [refFile, setRefFile] = useState<File | null>(null);
+  const [refFileUrl, setRefFileUrl] = useState<string | null>(null);
+  const [refFileUploading, setRefFileUploading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Marcas locales: pruebaId → { accion, comentario, archivo_adjunto, enlace_adjunto }.
@@ -6942,6 +6991,8 @@ function AtenderRevisionBatchModal({
     archivo_adjunto: string | null;
     enlace_adjunto: string | null;
     archivo_adjunto_nombre?: string;
+    referencia_adjunto: string | null;
+    referencia_nombre?: string;
   };
   const [marcasLocales, setMarcasLocales] = useState<Map<number, MarcaLocal>>(new Map());
   const [finalizando, setFinalizando] = useState(false);
@@ -6953,6 +7004,8 @@ function AtenderRevisionBatchModal({
     setAdjFile(null);
     setAdjFileUrl(null);
     setAdjEnlace('');
+    setRefFile(null);
+    setRefFileUrl(null);
     setFormError(null);
   };
 
@@ -7005,7 +7058,6 @@ function AtenderRevisionBatchModal({
         nombre_arte: nombre,
         formato: editorArte.formato.trim() || null,
         enlace_externo: enlace || null,
-        referencia: editorArte.referenciaUrl || null,
         ...(editorArte.archivoUrl ? { archivo: editorArte.archivoUrl } : {}),
       });
       setEditorArte(null);
@@ -7043,7 +7095,6 @@ function AtenderRevisionBatchModal({
         nombre_arte: nombre,
         formato: nuevoArte.formato.trim() || null,
         enlace_externo: enlace || null,
-        referencia: nuevoArte.referenciaUrl || null,
       });
       setNuevoArte(null);
       refrescarArtes();
@@ -7083,6 +7134,21 @@ function AtenderRevisionBatchModal({
       setAdjFileUrl(null);
     } finally {
       setAdjFileUploading(false);
+    }
+  };
+  const handleUploadReferencia = async (file: File) => {
+    try {
+      setRefFileUploading(true);
+      setFormError(null);
+      const res = await uploadsService.uploadFile(file, 'pruebas-color/referencias');
+      setRefFile(file);
+      setRefFileUrl(res.url);
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : 'Error al subir la referencia');
+      setRefFile(null);
+      setRefFileUrl(null);
+    } finally {
+      setRefFileUploading(false);
     }
   };
 
@@ -7147,6 +7213,25 @@ function AtenderRevisionBatchModal({
             </div>
           </div>
         )}
+        {!esMasivo && (
+          <div>
+            <label className={`text-[11px] font-medium mb-1 block ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
+              Adjuntar referencia (opcional, no reemplaza el arte)
+            </label>
+            <input
+              type="file"
+              onChange={(e) => {
+                const f = e.target.files?.[0] || null;
+                if (f) handleUploadReferencia(f);
+                e.target.value = '';
+              }}
+              disabled={refFileUploading}
+              className={`block w-full text-[11px] ${isDark ? 'text-zinc-300' : 'text-gray-700'} file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[11px] file:font-medium ${isDark ? 'file:bg-zinc-700 file:text-zinc-100' : 'file:bg-gray-200 file:text-gray-800'}`}
+            />
+            {refFileUploading && <Loader2 className="h-3 w-3 animate-spin mt-1" />}
+            {refFile && !refFileUploading && <div className={`text-[10px] mt-0.5 truncate ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>{refFile.name}</div>}
+          </div>
+        )}
         {formError && (
           <div className={`text-[11px] px-2 py-1 rounded ${isDark ? 'bg-red-500/15 text-red-200 border border-red-500/30' : 'bg-red-50 text-red-700 border border-red-200'}`}>
             {formError}
@@ -7162,7 +7247,7 @@ function AtenderRevisionBatchModal({
           </button>
           <button
             onClick={confirmarResolucion}
-            disabled={isSaving || adjFileUploading}
+            disabled={isSaving || adjFileUploading || refFileUploading}
             className={`inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded border transition-colors ${resolverForm.accion === 'aprobar' ? (isDark ? 'border-emerald-500/60 text-emerald-100 bg-emerald-500/20 hover:bg-emerald-500/30' : 'border-emerald-400 text-emerald-800 bg-emerald-50 hover:bg-emerald-100') : (isDark ? 'border-red-500/60 text-red-100 bg-red-500/20 hover:bg-red-500/30' : 'border-red-400 text-red-800 bg-red-50 hover:bg-red-100')} disabled:opacity-50`}
           >
             {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : resolverForm.accion === 'aprobar' ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
@@ -7213,6 +7298,8 @@ function AtenderRevisionBatchModal({
       archivo_adjunto: adjFileUrl || null,
       enlace_adjunto: enlaceTrim || null,
       archivo_adjunto_nombre: adjFile?.name,
+      referencia_adjunto: refFileUrl || null,
+      referencia_nombre: refFile?.name,
     };
     setMarcasLocales(prev => {
       const next = new Map(prev);
@@ -7244,21 +7331,35 @@ function AtenderRevisionBatchModal({
       setFinalizarError(`Falta marcar ${faltantes.length} arte(s) antes de finalizar${enOtras > 0 ? ` (${enOtras} en otras carpetas)` : ''}.`);
       return;
     }
+    // Jos 2026-12-30 (tickets Diseño): cada arte se guarda completo o no se
+    // guarda (todo o nada en el back). Si uno falla se dice cuál y cuántos sí
+    // quedaron; las marcas se conservan y reintentar es seguro (lo que ya se
+    // guardó no se duplica).
+    const total = marcasLocales.size;
+    let guardados = 0;
+    let actual: { pruebaId: number } | null = null;
     try {
       setFinalizando(true);
       for (const [pruebaId, marca] of marcasLocales.entries()) {
+        actual = { pruebaId };
         await onResolverArte(pruebaId, marca.accion, {
           comentario: marca.comentario,
           archivo_adjunto: marca.archivo_adjunto,
           enlace_adjunto: marca.enlace_adjunto,
+          referencia_adjunto: marca.referencia_adjunto,
         });
+        guardados += 1;
       }
       // Al terminar, el modal se cierra desde fuera (el refetch invalida
       // la query y el parent detecta que la tarea ya no es batch pendiente).
       setMarcasLocales(new Map());
       onClose();
     } catch (e) {
-      setFinalizarError(e instanceof Error ? e.message : 'Error al finalizar la revisión');
+      const fallo = actual ? pruebasAll.find(p => p.id === actual!.pruebaId) : null;
+      const nombreFallo = fallo?.nombre_arte || (actual ? `Arte #${actual.pruebaId}` : 'un arte');
+      const detalle = e instanceof Error ? e.message : 'Error al finalizar la revisión';
+      setFinalizarError(`Se guardaron ${guardados} de ${total} artes. No se pudo guardar "${nombreFallo}": ${detalle}. Ese arte no cambió; vuelve a dar Finalizar para terminar (lo que ya se guardó no se duplica).`);
+      refrescarArtes();
     } finally {
       setFinalizando(false);
     }
@@ -7308,21 +7409,6 @@ function AtenderRevisionBatchModal({
               <Upload className="h-3 w-3" /> {editorArte.archivoNombre || 'Subir archivo'}
               <input type="file" className="hidden" disabled={editorArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoEditor(f, 'archivo'); e.target.value = ''; }} />
             </label>
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelEdCls}>Referencia (solo revisión, seguimiento y corrección)</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              <label className={fileBtnCls}>
-                <Upload className="h-3 w-3" /> {editorArte.referenciaNombre || (editorArte.referenciaUrl ? 'Cambiar referencia' : 'Adjuntar referencia')}
-                <input type="file" className="hidden" disabled={editorArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoEditor(f, 'referencia'); e.target.value = ''; }} />
-              </label>
-              {editorArte.referenciaUrl && (
-                <>
-                  <a href={editorArte.referenciaUrl} target="_blank" rel="noreferrer" className={`text-[11px] underline ${isDark ? 'text-cyan-300' : 'text-cyan-700'}`}>ver referencia</a>
-                  <button type="button" onClick={() => setEditorArte(prev => prev ? { ...prev, referenciaUrl: '', referenciaNombre: '' } : prev)} className={`text-[11px] underline ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>quitar</button>
-                </>
-              )}
-            </div>
           </div>
         </div>
         {editorArte.subiendo && (
@@ -7383,13 +7469,6 @@ function AtenderRevisionBatchModal({
           <div>
             <label className={labelEdCls}>Enlace (opcional)</label>
             <input type="url" className={inputEdCls} value={nuevoArte.enlace} onChange={e => setNuevoArte(prev => prev ? { ...prev, enlace: e.target.value } : prev)} placeholder="https://..." />
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelEdCls}>Referencia (opcional)</label>
-            <label className={fileBtnCls}>
-              <Upload className="h-3 w-3" /> {nuevoArte.referenciaNombre || 'Adjuntar referencia'}
-              <input type="file" className="hidden" disabled={nuevoArte.subiendo} onChange={e => { const f = e.target.files?.[0]; if (f) subirArchivoNuevo(f, 'referencia'); e.target.value = ''; }} />
-            </label>
           </div>
         </div>
         {nuevoArte.subiendo && (
@@ -7808,6 +7887,7 @@ function AtenderRevisionBatchModal({
                                 </div>
                               )}
                               {marcaLocal.enlace_adjunto && <div className="text-[11px] italic truncate">Enlace: {marcaLocal.enlace_adjunto}</div>}
+                              {marcaLocal.referencia_nombre && <div className="text-[11px] italic truncate">Referencia: {marcaLocal.referencia_nombre}</div>}
                             </div>
                           )}
                           <div className="flex items-center gap-1.5 mt-2 flex-wrap">
@@ -7888,6 +7968,10 @@ function AtenderRevisionBatchModal({
 
           {/* Sub-form masivo (al final de la lista) */}
           {renderSubForm('masivo')}
+
+          {/* Jos 2026-12-29 (Asana 1216760439486661): bitácora compartida dentro
+              de la tarea real de Revisión de artes. */}
+          <BitacoraTareaArtes tareaId={tarea.id} isDark={isDark} defaultOpen={false} />
         </div>
 
         {/* Footer */}
