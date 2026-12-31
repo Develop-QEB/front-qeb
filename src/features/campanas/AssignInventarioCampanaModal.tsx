@@ -3238,8 +3238,14 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
         // Re-evaluate authorization when auth fields change on the RT row
         let autorizacion_dg = caraToEdit.autorizacion_dg || 'aprobado';
         let autorizacion_dcm = caraToEdit.autorizacion_dcm || 'aprobado';
+        // Con pareja BF la RT guarda 0 bonificadas (viven en la fila BF), pero el
+        // tabulador evalúa el TOTAL de caras (renta + bonificadas), igual que el back
+        // y el modal de propuestas. Sin esto 26 renta + 1 BF se evaluaba como 26 → DG
+        // en vez de 27 → DCM (feedback Jos 2026-12-30, PARABUS CDMX).
+        const bonifTotalEval = newCara.bonificacion || 0;
         const authFieldsChanged = newCara.caras !== caraToEdit.caras_flujo + caraToEdit.caras_contraflujo
           || rtBonificacion !== (caraToEdit.bonificacion || 0)
+          || (wantsPair ? bonifTotalEval : 0) !== (existingBfPair?.bonificacion || 0)
           || newCara.tarifa_publica !== (caraToEdit.tarifa_publica || 0)
           || newCara.formato !== (caraToEdit.formato || '')
           || newCara.tipo !== (caraToEdit.tipo || '')
@@ -3252,7 +3258,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
               formato: newCara.formato,
               tipo: newCara.tipo,
               caras: newCara.caras,
-              bonificacion: rtBonificacion,
+              bonificacion: bonifTotalEval,
               costo: costoCalculado,
               tarifa_publica: newCara.tarifa_publica,
               articulo: newCara.articulo || null,
