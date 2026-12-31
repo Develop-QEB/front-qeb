@@ -2281,6 +2281,11 @@ function TareasAsociadasSection({
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['pruebas-color', 'tareas', pruebaId] });
       queryClient.invalidateQueries({ queryKey: ['pruebas-color'] });
+      // Jos 2026-12-29 (tickets Diseño 671/673): el listado de Mis Tareas /
+      // Notificaciones seguía mostrando la revisión como Pendiente hasta
+      // recargar; se refresca junto con las pruebas.
+      queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
+      queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       // Jos 2026-11-24: en batch no cerramos el modal automaticamente —
       // quedan más artes por resolver. El modal se cierra cuando el
       // usuario quiere, o cuando ya todas están resueltas y la tarea pasa
@@ -7006,6 +7011,14 @@ function AtenderRevisionBatchModal({
   );
   const pruebasAprobadas = useMemo(() => pruebas.filter(p => p.estatus === 'arte_aprobado' || p.estatus === 'aprobada'), [pruebas]);
   const pruebasRechazadas = useMemo(() => pruebas.filter(p => p.estatus === 'rechazada'), [pruebas]);
+  // Jos 2026-12-29 (tickets Diseño 674/675): "Finalizar revisión" exige que
+  // estén marcados TODOS los artes pendientes de la tarea, no solo los de la
+  // carpeta activa. Antes, parado en una carpeta, se podía finalizar con artes
+  // de otra carpeta sin resolver y la revisión quedaba a medias.
+  const pendientesTotales = useMemo(
+    () => pruebasAll.filter(p => p.estatus === 'revision_artes' || p.estatus === 'solicitada'),
+    [pruebasAll],
+  );
   // Jos 2026-12-03: en el tab "Todas" de una revisión con varias carpetas
   // (artículos) NO se puede aprobar/rechazar en masa — el masivo solo aplica
   // dentro de una misma carpeta. `pruebasPendientes` ya se calcula sobre los
@@ -7055,27 +7068,41 @@ function AtenderRevisionBatchModal({
   const finalizarRevision = async () => {
     if (finalizando) return;
     setFinalizarError(null);
-    // Validar que todas las pruebas pendientes tienen marca.
-    const faltantes = pruebasPendientes.filter(p => !marcasLocales.has(p.id));
+    // Validar que TODAS las pruebas pendientes de la tarea tienen marca (todas
+    // las carpetas, no solo la activa).
+    const faltantes = pendientesTotales.filter(p => !marcasLocales.has(p.id));
     if (faltantes.length > 0) {
-      setFinalizarError(`Falta marcar ${faltantes.length} arte(s) antes de finalizar.`);
+      const enOtras = faltantes.filter(p => !pruebas.some(v => v.id === p.id)).length;
+      setFinalizarError(`Falta marcar ${faltantes.length} arte(s) antes de finalizar${enOtras > 0 ? ` (${enOtras} en otras carpetas)` : ''}.`);
       return;
     }
+    // Jos 2026-12-30 (tickets Diseño): cada arte se guarda completo o no se
+    // guarda (todo o nada en el back). Si uno falla se dice cuál y cuántos sí
+    // quedaron; las marcas se conservan y reintentar es seguro (lo que ya se
+    // guardó no se duplica).
+    const total = marcasLocales.size;
+    let guardados = 0;
+    let actual: { pruebaId: number } | null = null;
     try {
       setFinalizando(true);
       for (const [pruebaId, marca] of marcasLocales.entries()) {
+        actual = { pruebaId };
         await onResolverArte(pruebaId, marca.accion, {
           comentario: marca.comentario,
           archivo_adjunto: marca.archivo_adjunto,
           enlace_adjunto: marca.enlace_adjunto,
         });
+        guardados += 1;
       }
       // Al terminar, el modal se cierra desde fuera (el refetch invalida
       // la query y el parent detecta que la tarea ya no es batch pendiente).
       setMarcasLocales(new Map());
       onClose();
     } catch (e) {
-      setFinalizarError(e instanceof Error ? e.message : 'Error al finalizar la revisión');
+      const fallo = actual ? pruebasAll.find(p => p.id === actual!.pruebaId) : null;
+      const nombreFallo = fallo?.nombre_arte || (actual ? `Arte #${actual.pruebaId}` : 'un arte');
+      const detalle = e instanceof Error ? e.message : 'Error al finalizar la revisión';
+      setFinalizarError(`Se guardaron ${guardados} de ${total} artes. No se pudo guardar "${nombreFallo}": ${detalle}. Ese arte no cambió; vuelve a dar Finalizar para terminar (lo que ya se guardó no se duplica).`);
     } finally {
       setFinalizando(false);
     }
@@ -7556,9 +7583,9 @@ function AtenderRevisionBatchModal({
         <div className={`shrink-0 px-5 py-3 flex items-center justify-between gap-2 border-t flex-wrap ${isDark ? 'border-zinc-800 bg-zinc-900/60' : 'border-gray-200 bg-gray-50/60'}`}>
           {/* Resumen a la izquierda */}
           {(() => {
-            const pendientesSinMarca = pruebasPendientes.filter(p => !marcasLocales.has(p.id)).length;
+            const pendientesSinMarca = pendientesTotales.filter(p => !marcasLocales.has(p.id)).length;
             const marcados = marcasLocales.size;
-            const total = pruebasPendientes.length;
+            const total = pendientesTotales.length;
             return (
               <div className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-gray-600'}`}>
                 {total > 0 ? (
@@ -7581,8 +7608,8 @@ function AtenderRevisionBatchModal({
             >
               Cerrar
             </button>
-            {puedeRevisarEfectivo && pruebasPendientes.length > 0 && (() => {
-              const pendientesSinMarca = pruebasPendientes.filter(p => !marcasLocales.has(p.id)).length;
+            {puedeRevisarEfectivo && pendientesTotales.length > 0 && (() => {
+              const pendientesSinMarca = pendientesTotales.filter(p => !marcasLocales.has(p.id)).length;
               const puedeFinalizar = pendientesSinMarca === 0 && marcasLocales.size > 0;
               return (
                 <button

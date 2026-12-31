@@ -99,7 +99,7 @@ interface CaraItem {
   anio_fin?: number;
   autorizacion_dg?: string;
   autorizacion_dcm?: string;
-  // Cara con una tarea de eliminación abierta (autorización de Gerencia) → badge "Pend. Ger. (elim.)".
+  // Cara con una tarea de eliminación abierta (autorización de Dirección Comercial) → badge "Pend. DCM (elim.)".
   pendiente_eliminacion?: boolean;
   // true si hay una tarea 'Filtro Autorización DG' abierta — pinta embudo cyan junto al "Pend. DG".
   en_filtro_dg?: boolean;
@@ -2233,8 +2233,15 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
     const bonificacionReservado = caraReservas.filter(r => r.tipo === 'Bonificacion').length;
 
     // Mensual = todo cuenta como Flujo. Cubre caras viejas con split 50/50 en DB.
-    const rawFlujo = cara.caras_flujo || 0;
-    const rawContra = cara.caras_contraflujo || 0;
+    let rawFlujo = cara.caras_flujo || 0;
+    let rawContra = cara.caras_contraflujo || 0;
+    // Split 0/0 con caras de renta > 0 (circuito digital capturado cuando el detalle
+    // del circuito falló): usar el total de caras para que no salga "0/0 completo".
+    if (rawFlujo + rawContra === 0 && (Number(cara.caras) || 0) > 0 && !isBonifSplitArticle(cara.articulo)) {
+      const totalCaras = Number(cara.caras) || 0;
+      rawFlujo = Math.ceil(totalCaras / 2);
+      rawContra = totalCaras - rawFlujo;
+    }
     // BF/CF/CT: desde el commit `feat(bonif-split)` (24-may-2026) se persisten
     // caras_flujo y caras_contraflujo para los KPIs del buscador, pero esos
     // valores son el split INTERNO de la bonificación (no caras adicionales).
@@ -3108,8 +3115,14 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
         // Re-evaluate authorization when auth fields change on the RT row
         let autorizacion_dg = caraToEdit.autorizacion_dg || 'aprobado';
         let autorizacion_dcm = caraToEdit.autorizacion_dcm || 'aprobado';
+        // Con pareja BF la RT guarda 0 bonificadas (viven en la fila BF), pero el
+        // tabulador evalúa el TOTAL de caras (renta + bonificadas), igual que el back
+        // y el modal de propuestas. Sin esto 26 renta + 1 BF se evaluaba como 26 → DG
+        // en vez de 27 → DCM (feedback Jos 2026-12-30, PARABUS CDMX).
+        const bonifTotalEval = newCara.bonificacion || 0;
         const authFieldsChanged = newCara.caras !== caraToEdit.caras_flujo + caraToEdit.caras_contraflujo
           || rtBonificacion !== (caraToEdit.bonificacion || 0)
+          || (wantsPair ? bonifTotalEval : 0) !== (existingBfPair?.bonificacion || 0)
           || newCara.tarifa_publica !== (caraToEdit.tarifa_publica || 0)
           || newCara.formato !== (caraToEdit.formato || '')
           || newCara.tipo !== (caraToEdit.tipo || '')
@@ -3122,7 +3135,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
               formato: newCara.formato,
               tipo: newCara.tipo,
               caras: newCara.caras,
-              bonificacion: rtBonificacion,
+              bonificacion: bonifTotalEval,
               costo: costoCalculado,
               tarifa_publica: newCara.tarifa_publica,
               articulo: newCara.articulo || null,
@@ -9636,10 +9649,10 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
                                         {dcmDisplay === 'pendiente' && dgDisplay !== 'rechazado' && (
                                           <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-amber-500/20 text-amber-300' : 'bg-amber-100 text-amber-700'}`}>Pend. DCM</span>
                                         )}
-                                        {/* Eliminación pendiente de autorización de Gerencia — la cara sigue
+                                        {/* Eliminación pendiente de autorización de Dirección Comercial — la cara sigue
                                             viva hasta que el Gerente apruebe el borrado. */}
                                         {cara.pendiente_eliminacion && (
-                                          <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-red-500/20 text-red-300' : 'bg-red-100 text-red-700'}`} title="Eliminación pendiente de autorización de Gerencia">Pend. Ger. (elim.)</span>
+                                          <span className={`text-[10px] px-1.5 py-0.5 rounded ${isDark ? 'bg-red-500/20 text-red-300' : 'bg-red-100 text-red-700'}`} title="Eliminación pendiente de autorización de Dirección Comercial">Pend. DCM (elim.)</span>
                                         )}
                                       </div>
                                         );
@@ -10572,7 +10585,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
           // guardar, nada se envió.
           setPendingEliminaciones(prev => [...prev, { caraIds: ids, motivo: texto }]);
           setDeleteNota({ open: false, caraIds: [] });
-          // Optimista (solo visual): badge "Pend. Ger. (elim.)" mientras tanto.
+          // Optimista (solo visual): badge "Pend. DCM (elim.)" mientras tanto.
           setCaras(prev => prev.map(c => (c.id && ids.includes(c.id)) ? { ...c, pendiente_eliminacion: true } : c));
         }}
       />
@@ -10588,6 +10601,7 @@ export function AssignInventarioCampanaModal({ isOpen, onClose, campana }: Props
         tieneReservas={deleteCircuitoModal.tieneReservas}
         tienePareja={deleteCircuitoModal.tienePareja}
         count={deleteCircuitoModal.count}
+        subtitulo="Si el circuito ya estaba guardado, se enviará a autorización de Dirección Comercial"
       />
       {/* Toast Notification */}
       {toastJSX}

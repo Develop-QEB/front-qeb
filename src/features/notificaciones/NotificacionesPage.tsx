@@ -2035,12 +2035,24 @@ function ApprovalModal({
   const [rechazoMotivo, setRechazoMotivo] = useState('');
   const [showRechazoInput, setShowRechazoInput] = useState(false);
   const queryClient = useQueryClient();
+  const authUser = useAuthStore((s) => s.user);
+  // Jos 2026-12-17 (Asana 1221633948953924): al atender la autorización el clic
+  // parecía no responder. Ahora la acción deja resultado/error visibles.
+  const [accionResultado, setAccionResultado] = useState<'aprobado' | 'rechazado' | null>(null);
+  const [accionError, setAccionError] = useState<string | null>(null);
+  const mensajeDeError = (err: unknown): string => {
+    const e = err as { response?: { data?: { error?: string; message?: string } }; message?: string };
+    return e?.response?.data?.error || e?.response?.data?.message || e?.message || 'No se pudo procesar la autorización. Intenta de nuevo.';
+  };
 
   const isAutorizacionTask = tarea.tipo?.includes('Autorización');
   const tipoAutorizacion = tarea.tipo?.includes('DG') ? 'dg' : tarea.tipo?.includes('DCM') ? 'dcm' : null;
   // Autorización de ELIMINACIÓN de circuitos (campañas): aprobar = borrar, rechazar
   // = no borrar + motivo. Va por tareaId (endpoint dedicado), no por idquote.
-  const isEliminacionTask = tarea.tipo === 'Autorización Eliminación' || tarea.tipo === 'Filtro Autorización Eliminación';
+  // Copia de SOLO LECTURA para el Director Comercial General (reestructura 2027):
+  // ve la misma autorización de eliminación pero sin aprobar/rechazar.
+  const isSoloLecturaTask = tarea.tipo === 'Autorización Eliminación (Solo lectura)';
+  const isEliminacionTask = tarea.tipo === 'Autorización Eliminación' || tarea.tipo === 'Filtro Autorización Eliminación' || isSoloLecturaTask;
 
   const [idPropuestaState, setIdPropuestaState] = useState<string | null>(tarea.id_propuesta || null);
   const [solicitudFallbackTried, setSolicitudFallbackTried] = useState(false);
@@ -2072,7 +2084,7 @@ function ApprovalModal({
 
   const idPropuesta = idPropuestaState;
 
-  const { data: carasData, refetch: refetchCaras } = useQuery({
+  const { data: carasData, refetch: refetchCaras, isLoading: carasLoading } = useQuery({
     queryKey: ['approval-modal-caras', idPropuesta],
     queryFn: () => notificacionesService.getCarasAutorizacion(idPropuesta || ''),
     enabled: !!idPropuesta,
@@ -2115,13 +2127,19 @@ function ApprovalModal({
       if (isEliminacionTask) { await notificacionesService.aprobarEliminacion(tarea.id); return; }
       await notificacionesService.aprobarAutorizacion(idPropuesta || '', tipoAutorizacion as 'dg' | 'dcm');
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
+      // Jos 2026-12-17: confirmación visible y cierre automático. El back ya
+      // dejó la tarea en Atendido; no hay que esperar los refetch para cerrar.
+      setAccionResultado('aprobado');
       refetchCaras();
       refetchResumen();
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
       queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       queryClient.invalidateQueries({ queryKey: ['approval-modal-historial', idPropuesta] });
       onAction();
+      window.setTimeout(() => onClose(), 1200);
     },
   });
 
@@ -2130,13 +2148,16 @@ function ApprovalModal({
       if (isEliminacionTask) { await notificacionesService.rechazarEliminacion(tarea.id, motivo); return; }
       await notificacionesService.rechazarAutorizacion(idPropuesta || '', motivo);
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
+      setAccionResultado('rechazado');
       setShowRechazoInput(false);
       setRechazoMotivo('');
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
       queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       onAction();
-      onClose();
+      window.setTimeout(() => onClose(), 900);
     },
   });
 
@@ -2153,6 +2174,8 @@ function ApprovalModal({
     mutationFn: async (comentario?: string): Promise<void> => {
       await notificacionesService.aprobarFiltroDg(tarea.id, comentario);
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
       setComentarioAprobacionFiltro('');
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
@@ -2165,6 +2188,8 @@ function ApprovalModal({
     mutationFn: async (motivo: string): Promise<void> => {
       await notificacionesService.rechazarFiltroDg(tarea.id, motivo);
     },
+    onMutate: () => { setAccionError(null); },
+    onError: (err: unknown) => { setAccionError(mensajeDeError(err)); },
     onSuccess: () => {
       setShowRechazoInput(false);
       setRechazoMotivo('');
@@ -2176,6 +2201,10 @@ function ApprovalModal({
   });
 
   const allCaras = carasData || [];
+  // Jos 2026-12-17 (Asana 1221633948953924): mientras no llegan los circuitos
+  // el botón decía "Aprobar 0 circuitos" deshabilitado y parecía trabado.
+  const cargandoCircuitos = !!isAutorizacionTask && !isEliminacionTask && (carasLoading || !idPropuesta);
+  const procesando = aprobarMutation.isPending || rechazarMutation.isPending || aprobarFiltroMutation.isPending || rechazarFiltroMutation.isPending;
   const carasPendientes = useMemo(() => {
     if (!carasData || !tipoAutorizacion) return [];
     if (tipoAutorizacion === 'dg') return carasData.filter(c => c.autorizacion_dg === 'pendiente');
@@ -2192,7 +2221,8 @@ function ApprovalModal({
       carasPendientes.length === 0 &&
       tarea.estatus !== 'Atendido' &&
       tarea.estatus !== 'Cancelado' &&
-      !autoFinalized
+      !autoFinalized &&
+      !accionResultado
     ) {
       setAutoFinalized(true);
       notificacionesService.marcarLeida(tarea.id).then(() => {
@@ -2201,10 +2231,18 @@ function ApprovalModal({
         onAction();
       }).catch(err => console.error('Error auto-finalizando tarea:', err));
     }
-  }, [carasData, carasPendientes, tarea.estatus, tarea.id, autoFinalized]);
+  }, [carasData, carasPendientes, tarea.estatus, tarea.id, autoFinalized, accionResultado]);
 
   const cliente = allCaras[0]?.cliente || tarea.cliente || '—';
   const creador = tarea.creador || tarea.asesor || '—';
+  // Motivo que escribió el asesor al pedir la eliminación: vive en la
+  // descripción de la tarea ("Motivo de eliminación: …").
+  const motivoEliminacion = useMemo(() => {
+    if (!isEliminacionTask) return '';
+    const texto = String((tarea as { descripcion?: string | null }).descripcion || tarea.mensaje || '');
+    const m = texto.match(/Motivo de eliminación:\s*([\s\S]*?)(?:\n\s*\nCircuitos a eliminar:|$)/);
+    return m ? m[1].trim() : '';
+  }, [isEliminacionTask, tarea]);
   const origen = tarea.contenido === 'campana' ? 'Campaña' : tarea.contenido === 'propuesta' ? 'Propuesta' : tarea.contenido === 'solicitud' ? 'Solicitud' : '—';
 
   const catorcenaGroups = useMemo(() => {
@@ -2242,7 +2280,7 @@ function ApprovalModal({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { if (!procesando) onClose(); }} />
       {/* Mobile: modal a pantalla completa (h + w) para que se vea todo el contenido
           al rotar entre portrait/landscape sin cortar. Feedback usuario 2026-09-21.
           Jos 2026-11-10: en landscape movil 90vh ~= 315px y el body se recortaba
@@ -2250,6 +2288,15 @@ function ApprovalModal({
           viewports <lg (1024px) para no romper desktop. Tambien movemos de 90vh
           a 90dvh — mas preciso cuando teclado o barra del navegador aparecen. */}
       <div className={`relative w-full h-[100dvh] sm:h-auto max-w-4xl sm:max-h-[90dvh] max-lg:landscape:h-[100dvh] max-lg:landscape:max-h-[100dvh] max-lg:landscape:rounded-none max-lg:landscape:mx-0 mx-0 sm:mx-4 rounded-none sm:rounded-2xl ${isDark ? 'bg-zinc-900 border-zinc-700' : 'bg-white border-gray-200'} border-0 sm:border shadow-2xl flex flex-col overflow-hidden`}>
+        {/* Jos 2026-12-17 (Asana 1221633948953924): capa de "procesando" que
+            bloquea el modal mientras el back atiende la autorización. */}
+        {procesando && (
+          <div className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 ${isDark ? 'bg-zinc-900/85' : 'bg-white/85'}`}>
+            <Loader2 className="h-9 w-9 animate-spin text-emerald-500" />
+            <p className={`text-sm font-semibold ${isDark ? 'text-white' : 'text-gray-900'}`}>Procesando autorización...</p>
+            <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Un momento, no cierres esta ventana.</p>
+          </div>
+        )}
         {/* Header */}
         <div className={`p-4 sm:p-6 border-b flex-shrink-0 ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
           <div className="flex items-center justify-between mb-4 gap-3">
@@ -2293,7 +2340,7 @@ function ApprovalModal({
         <div className={`px-3 sm:px-6 py-2 sm:py-4 border-b ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
           <div className="grid grid-cols-3 md:grid-cols-5 gap-1.5 sm:gap-3">
             {/* Stats de tarifa (Aprobadas / Pend. DG) — no aplican a eliminación (esa
-                va a Gerencia y es sobre circuitos puntuales, no aprobación de caras). */}
+                va a Dirección Comercial y es sobre circuitos puntuales, no aprobación de caras). */}
             {resumenData && !isEliminacionTask && (
               <>
                 <div className="px-1.5 py-1 sm:p-2 rounded-md sm:rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-center">
@@ -2337,6 +2384,11 @@ function ApprovalModal({
                 Se solicita ELIMINAR {totalAEliminar} circuito(s) de esta campaña
               </span>
             </div>
+            {motivoEliminacion && (
+              <div className={`mb-2 text-xs sm:text-sm whitespace-pre-line ${isDark ? 'text-red-100' : 'text-red-900'}`}>
+                <span className="font-semibold">Motivo: </span>{motivoEliminacion}
+              </div>
+            )}
             {carasAEliminar.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {carasAEliminar.map(c => (
@@ -2469,8 +2521,14 @@ function ApprovalModal({
 
           {allCaras.length === 0 && (
             <div className={`text-center py-12 ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
-              <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
-              <p className="text-sm">Cargando circuitos...</p>
+              {cargandoCircuitos ? (
+                <>
+                  <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2" />
+                  <p className="text-sm">Cargando circuitos...</p>
+                </>
+              ) : (
+                <p className="text-sm">Sin circuitos pendientes de autorización.</p>
+              )}
             </div>
           )}
 
@@ -2545,7 +2603,12 @@ function ApprovalModal({
         </div>
 
         {/* Footer con acciones */}
-        {isAutorizacionTask && tarea.estatus !== 'Atendido' && tarea.estatus !== 'Cancelado' && (
+        {isSoloLecturaTask && (
+          <div className={`p-4 sm:p-6 border-t flex-shrink-0 text-xs sm:text-sm ${isDark ? 'border-zinc-800 text-zinc-400' : 'border-gray-200 text-gray-500'}`}>
+            Solo lectura: esta eliminación la autoriza la Dirección Comercial de la red del asesor. Te llega para tu conocimiento.
+          </div>
+        )}
+        {isAutorizacionTask && !isSoloLecturaTask && tarea.estatus !== 'Atendido' && tarea.estatus !== 'Cancelado' && (
           <div className={`p-4 sm:p-6 max-lg:landscape:py-2 max-lg:landscape:px-3 border-t flex-shrink-0 ${isDark ? 'border-zinc-800' : 'border-gray-200'}`}>
             {!showRechazoInput ? (
               <>
@@ -2565,17 +2628,29 @@ function ApprovalModal({
                     />
                   </div>
                 )}
+                {accionError && (
+                  <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 flex-shrink-0" />
+                    <span>{accionError}</span>
+                  </div>
+                )}
+                {accionResultado && (
+                  <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2">
+                    <CheckCircle className="h-4 w-4 flex-shrink-0" />
+                    <span>{accionResultado === 'aprobado' ? 'Autorización aprobada. Cerrando...' : 'Autorización rechazada. Cerrando...'}</span>
+                  </div>
+                )}
                 <div className="flex gap-2 sm:gap-3">
                   <button
                     onClick={() => isFiltroTask
                       ? aprobarFiltroMutation.mutate(comentarioAprobacionFiltro.trim() || undefined)
                       : aprobarMutation.mutate()}
-                    disabled={isFiltroTask
+                    disabled={!!accionResultado || (isFiltroTask
                       ? aprobarFiltroMutation.isPending
-                      : (aprobarMutation.isPending || (!isEliminacionTask && carasPendientes.length === 0))}
+                      : (aprobarMutation.isPending || cargandoCircuitos || (!isEliminacionTask && carasPendientes.length === 0)))}
                     className="flex-1 flex items-center justify-center gap-2 px-3 sm:px-4 py-3 rounded-xl bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                   >
-                    {(isFiltroTask ? aprobarFiltroMutation.isPending : aprobarMutation.isPending) ? (
+                    {(isFiltroTask ? aprobarFiltroMutation.isPending : (aprobarMutation.isPending || cargandoCircuitos)) ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <CheckCircle className="h-4 w-4" />
@@ -2585,12 +2660,12 @@ function ApprovalModal({
                         ? (aprobarFiltroMutation.isPending ? 'Enviando...' : `Enviar a ${filtroDireccionLabel}`)
                         : isEliminacionTask
                           ? (aprobarMutation.isPending ? 'Autorizando...' : 'Autorizar eliminación')
-                          : (aprobarMutation.isPending ? 'Aprobando...' : `Aprobar ${carasPendientes.length} circuito${carasPendientes.length !== 1 ? 's' : ''}`)}
+                          : (aprobarMutation.isPending ? 'Aprobando...' : cargandoCircuitos ? 'Cargando circuitos...' : `Aprobar ${carasPendientes.length} circuito${carasPendientes.length !== 1 ? 's' : ''}`)}
                     </span>
                   </button>
                   <button
                     onClick={() => setShowRechazoInput(true)}
-                    disabled={!isFiltroTask && !isEliminacionTask && carasPendientes.length === 0}
+                    disabled={!!accionResultado || (!isFiltroTask && !isEliminacionTask && carasPendientes.length === 0)}
                     className="flex items-center justify-center gap-2 px-4 sm:px-6 py-3 rounded-xl bg-red-600/20 text-red-400 text-sm font-medium hover:bg-red-600/30 border border-red-500/30 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                   >
                     <X className="h-4 w-4" />
@@ -3050,7 +3125,7 @@ function TaskDrawer({
           )}
 
           {/* Botón Ir a ver (oculto para directores en tareas de autorización) */}
-          {canNavigate && onNavigate && !(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && (
+          {canNavigate && onNavigate && !(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial General', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && (
             <button
               onClick={handleNavigate}
               className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white text-sm font-medium hover:from-purple-500 hover:to-pink-500 transition-all hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-purple-500/20"
@@ -3061,7 +3136,7 @@ function TaskDrawer({
           )}
 
           {/* Botón Revisar y Autorizar para directores (visible incluso en finalizadas) */}
-          {isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '') && tarea.estatus !== 'Cancelado' && onOpenApprovalModal && (
+          {isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial General', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '') && tarea.estatus !== 'Cancelado' && onOpenApprovalModal && (
             <button
               onClick={() => onOpenApprovalModal()}
               className={`mt-4 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold transition-all hover:scale-[1.02] active:scale-[0.98] ${
@@ -3071,7 +3146,7 @@ function TaskDrawer({
               }`}
             >
               <ShieldCheck className="h-4 w-4" />
-              {tarea.estatus === 'Atendido' ? 'Ver Autorización' : 'Revisar y Autorizar'}
+              {tarea.tipo === 'Autorización Eliminación (Solo lectura)' ? 'Ver autorización (solo lectura)' : tarea.estatus === 'Atendido' ? 'Ver Autorización' : 'Revisar y Autorizar'}
             </button>
           )}
 
@@ -3660,7 +3735,7 @@ function TaskDrawer({
         )}
 
         {/* Comentarios (oculto para directores en tareas de autorización) */}
-        {!(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && <div className={`p-5 border-t ${isDark ? 'border-zinc-800/50' : 'border-gray-200'}`}>
+        {!(isAutorizacionTask && ['Director General', 'Director Comercial', 'Director Comercial General', 'Director Comercial Aeropuerto', 'Gerente Comercial Vía Pública', 'Gerente Comercial Plazas', 'Gerente Comercial'].includes(user?.rol || '')) && <div className={`p-5 border-t ${isDark ? 'border-zinc-800/50' : 'border-gray-200'}`}>
           <div className="flex items-center justify-between mb-4">
             <h3 className={`text-xs font-medium ${isDark ? 'text-zinc-500' : 'text-gray-400'} uppercase tracking-wider flex items-center gap-2`}>
               <MessageSquare className="h-3.5 w-3.5" />
@@ -3785,7 +3860,10 @@ export function NotificacionesPage() {
   const [filters, setFilters] = useState<FilterCondition[]>([]);
   const [showFilterPopup, setShowFilterPopup] = useState(false);
   const user = useAuthStore((state) => state.user);
-  const isDirector = ['Director General', 'Director Comercial'].includes(user?.rol || '');
+  // Solo el Director General arranca sin agrupar y con los grupos abiertos;
+  // los Director Comercial arrancan como el resto: agrupados por tipo y con
+  // los grupos contraídos en Mis Tareas.
+  const isDirector = user?.rol === 'Director General';
   const [activeGroupings, setActiveGroupings] = useState<GroupByField[]>(isDirector ? [] : ['tipo']);
   const [showGroupPopup, setShowGroupPopup] = useState(false);
   const [sortField, setSortField] = useState<string | null>(null);
@@ -3912,9 +3990,14 @@ export function NotificacionesPage() {
   // sin esperar al fetch local.
   const bulkUpdateEstatusMutation = useMutation({
     mutationFn: async ({ ids, estatus }: { ids: number[]; estatus: 'Atendido' | 'Pendiente' }) => {
-      await notificacionesService.bulkUpdateEstatus(ids, estatus);
+      return notificacionesService.bulkUpdateEstatus(ids, estatus);
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      // Jos 2026-12-29 (tickets Diseño 674/675): el back omite las Revisiones de
+      // artes con artes pendientes; se avisa para que no parezca que se cerraron.
+      if (data?.omitidas && data.omitidas.length > 0) {
+        window.alert(`${data.omitidas.length} tarea(s) de Revisión de artes no se finalizaron: tienen artes sin aprobar o rechazar. Atiéndelas desde "Ver Prueba de Color".`);
+      }
       queryClient.invalidateQueries({ queryKey: ['notificaciones'] });
       queryClient.invalidateQueries({ queryKey: ['notificaciones-stats'] });
       // En Mis Tareas el cambio de estatus también se refleja en las tareas de campaña.
@@ -4040,6 +4123,23 @@ export function NotificacionesPage() {
     if (contentType !== 'tareas' || tiposSeleccionados.size === 0) return tareasConQuickFilter;
     return tareasConQuickFilter.filter(t => tiposSeleccionados.has(t.tipo || 'Sin tipo'));
   }, [tareasConQuickFilter, tiposSeleccionados, contentType]);
+
+  // Jos 2026-12-29 (tickets Diseño 674/675): las tareas del Gestor de Artes y
+  // de Revisión/Corrección NO se finalizan desde la acción masiva: se cierran
+  // al atenderse en su propia tarea (aprobar/rechazar artes, subir foto, etc.).
+  // Antes la acción las marcaba Atendidas con artes sin resolver. El back
+  // también las rechaza; aquí se avisa antes de mandar.
+  const finalizarSeleccionadas = () => {
+    const ids = Array.from(selectedTareaIds);
+    if (contentType !== 'tareas') { bulkUpdateEstatusMutation.mutate({ ids, estatus: 'Atendido' }); return; }
+    const bloqueadas = new Set(filteredTareas.filter(t => selectedTareaIds.has(t.id) && isTareaGestorArtes(t.tipo)).map(t => t.id));
+    const permitidas = ids.filter(id => !bloqueadas.has(id));
+    if (bloqueadas.size > 0) {
+      window.alert(`${bloqueadas.size} tarea(s) de Revisión / Gestor de Artes no se pueden finalizar desde aquí: se cierran al atenderlas en su propia tarea.${permitidas.length ? ' Se finalizarán las demás.' : ''}`);
+    }
+    if (permitidas.length > 0) bulkUpdateEstatusMutation.mutate({ ids: permitidas, estatus: 'Atendido' });
+    else setSelectedTareaIds(new Set());
+  };
 
   // Selección masiva: solo las filas que admiten cierre manual (en Mis Tareas
   // quedan fuera autorizaciones, gestor de artes y desposteo).
@@ -4730,7 +4830,7 @@ export function NotificacionesPage() {
               {selectedTareaIds.size > 0 && (
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => bulkUpdateEstatusMutation.mutate({ ids: Array.from(selectedTareaIds), estatus: 'Atendido' })}
+                    onClick={finalizarSeleccionadas}
                     disabled={bulkUpdateEstatusMutation.isPending}
                     className="px-3 py-1.5 text-xs font-medium bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg disabled:opacity-50 transition-colors"
                   >
